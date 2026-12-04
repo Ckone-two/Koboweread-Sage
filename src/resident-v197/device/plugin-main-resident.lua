@@ -334,6 +334,11 @@ function WeReadLab:holdAwake(grace)
         else
             local show_failure = self.show_progress and stage() == "failed"
             self:releaseAwake()
+            -- Kobo Sage (sunxi): the bridge cannot restore KOReader's screen
+            -- (no shared framebuffer there), so KOReader repaints all of it.
+            if (read(base .. "device-profile") or ""):match("^sage") then
+                UIManager:setDirty("all", "full")
+            end
             if show_failure then self:showStartupFailure() end
             local ok, err = pcall(syncFrontlight)
             if not ok then logger.warn("WeReadLab197 frontlight sync failed", err) end

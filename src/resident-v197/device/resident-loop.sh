@@ -229,7 +229,7 @@ foreground_leave(){
  if [ -n "$bridge_pid" ];then
   kill -TERM "$bridge_pid" 2>/dev/null || :;bridge_result=0;wait "$bridge_pid" || bridge_result=$?;bridge_pid=
   cat "$root/lab/native-resolution/live-display.log"
-  grep -q LIVE_DISPLAY_FRAMEBUFFER_RESTORE_BYTES_MATCH "$root/lab/native-resolution/live-display.log" || { echo RESIDENT_DISPLAY_RESTORE_UNVERIFIED result=$bridge_result;resume_reader;return 73; }
+  grep -qE 'LIVE_DISPLAY_FRAMEBUFFER_RESTORE_(BYTES_MATCH|SKIPPED_SUNXI)' "$root/lab/native-resolution/live-display.log" || { echo RESIDENT_DISPLAY_RESTORE_UNVERIFIED result=$bridge_result;resume_reader;return 73; }
  fi
  rm -f "$root/lab/interactive-session-finish" "$root/lab/interactive-refresh-request" "$root/lab/interactive-screenshot-request"
 }

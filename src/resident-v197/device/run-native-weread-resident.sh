@@ -778,6 +778,6 @@ if [ -n "$bridge_pid" ];then
  bridge_pid=
  cat "$root/lab/native-resolution/live-display.log"
  [ "$bridge_result" = 0 ] || exit 72
- grep -q LIVE_DISPLAY_FRAMEBUFFER_RESTORE_BYTES_MATCH "$root/lab/native-resolution/live-display.log" || exit 73
+ grep -qE 'LIVE_DISPLAY_FRAMEBUFFER_RESTORE_(BYTES_MATCH|SKIPPED_SUNXI)' "$root/lab/native-resolution/live-display.log" || exit 73
  echo WEREAD_LIVE_DISPLAY_AND_RESTORE_OK
 fi

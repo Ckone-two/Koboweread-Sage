@@ -320,10 +320,21 @@ int main(int argc,char **argv){
  if(!gray || !previous || !scaled)return 6;
  FBInkConfig cfg={0};cfg.is_quiet=true;cfg.ignore_alpha=true;cfg.halign=CENTER;cfg.valign=CENTER;
  int fb=fbink_open();if(fb<0)return 7;
+#ifdef KOBO_TARGET_SAGE
+ /* sunxi: FBInk follows the kx122 by default (SunxiForceRota=-1). Android is
+  * rotated by touch-forward instead (rotate-follow.h), so FBInk must keep one
+  * physical portrait layout or the two rotations add up. 0 = FORCE_ROTA_UR.
+  * An explicit FBINK_FORCE_ROTA in the environment wins (for device tests). */
+ setenv("FBINK_FORCE_ROTA","0",0);
+#endif
  if(fbink_init(fb,&cfg)<0)return 8;
  FBInkState physical={0};fbink_get_state(&cfg,&physical);
  if(physical.screen_width!=WIDTH*SCALE || physical.screen_height!=HEIGHT*SCALE){fprintf(stderr,"Unsupported orientation %ux%u\n",physical.screen_width,physical.screen_height);return 9;}
- int use_reagl=request_reagl && (physical.device_id==DEVICE_KOBO_FORMA || physical.device_id==DEVICE_KOBO_FORMA_32GB || physical.device_id==DEVICE_KOBO_LIBRA_2);
+ int use_reagl=request_reagl && (physical.device_id==DEVICE_KOBO_FORMA || physical.device_id==DEVICE_KOBO_FORMA_32GB || physical.device_id==DEVICE_KOBO_LIBRA_2
+#ifdef KOBO_TARGET_SAGE
+  || physical.device_id==DEVICE_KOBO_SAGE
+#endif
+ );
  printf("LIVE_DISPLAY_FAST mmap=1 neon=%d partial=%d poll_ms=%ld same_skip=%d same_sig=1 black_hold=%d\n",
 #if defined(__ARM_NEON)
   1,
@@ -349,7 +360,14 @@ int main(int argc,char **argv){
   }
   if(!confirmed)goto cleanup;
  }
+#ifdef KOBO_TARGET_SAGE
+ /* sunxi: no shared framebuffer, each process only sees its own private
+  * buffer, so a dump would be black and restoring it would flash black.
+  * KOReader repaints itself instead (plugin: setDirty all/full on return). */
+ puts("LIVE_DISPLAY_SAVED_SCREEN_SKIPPED_SUNXI");
+#else
  if(fbink_dump(fb,&saved)<0)goto cleanup;saved_ok=1;
+#endif
  if(saved.data && (saved_rle=rle_pack(saved.data,saved.size,&saved_rle_n))){free(saved.data);saved.data=0;}
  printf("LIVE_DISPLAY_SAVED_SCREEN bytes=%zu packed=%zu\n",saved.size,saved_rle?saved_rle_n:saved.size);
  printf("LIVE_DISPLAY_HANDOFF independent=%d\n",independent);
@@ -473,6 +491,9 @@ cleanup:
   if(restore<0 || fbink_dump(fb,&check)<0 || check.size!=saved.size || memcmp(check.data,saved.data,saved.size))rc=12;
   else puts("LIVE_DISPLAY_FRAMEBUFFER_RESTORE_BYTES_MATCH");
  }
+#ifdef KOBO_TARGET_SAGE
+ else if(rc!=12)puts("LIVE_DISPLAY_FRAMEBUFFER_RESTORE_SKIPPED_SUNXI");
+#endif
  fbink_free_dump_data(&check);fbink_free_dump_data(&saved);fbink_close(fb);
  for(int i=0;i<2;i++)if(readers[i].stopped){
   if(!same_reader(&readers[i]) || kill(readers[i].pid,SIGCONT)<0)rc=13;
