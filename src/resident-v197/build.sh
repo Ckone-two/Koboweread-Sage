@@ -3,6 +3,13 @@
 # to an empty directory, KOBO_PROBE_STORE_PASSWORD only for the launcher APK). Same toolchain and flags as the
 # verified Libra 2 native-resolution builds; only the resident changes differ.
 set -eu
+# Device profile (Koboweread-Sage): KOBO_PROFILE=sage builds for the Kobo Sage
+# (720x960 rendered, scaled x2 by the bridge); default libra2 is unchanged.
+case "${KOBO_PROFILE:-libra2}" in
+ sage) KOBO_PROFILE_CFLAGS="-DKOBO_TARGET_LIBRA2 -DKOBO_TARGET_SAGE";;
+ libra2) KOBO_PROFILE_CFLAGS="-DKOBO_LIBRA2_NATIVE -DKOBO_TARGET_LIBRA2";;
+ *) echo "UNKNOWN_KOBO_PROFILE ${KOBO_PROFILE}" >&2;exit 2;;
+esac
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root=$(CDPATH= cd -- "$here/../.." && pwd)
 tools=${KOBO_TOOLS:-$root/tools}  # toolchain directory (bootstrap.sh)
@@ -26,11 +33,11 @@ mkdir -p "$out" "$t"
 n=$here/native
 
 # Native helpers. Includes resolve against the original prototype tree.
-"$zig" cc -DKOBO_LIBRA2_NATIVE -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra -DKOBO_TARGET_LIBRA2 \
+"$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra $KOBO_PROFILE_CFLAGS \
  -I"$o/display-bridge-prototype" "$n/touch-forward.c" -o "$out/touch-forward-resident"
-"$zig" cc -DKOBO_LIBRA2_NATIVE -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra -Wno-sign-compare -DKOBO_TARGET_LIBRA2 \
+"$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra -Wno-sign-compare $KOBO_PROFILE_CFLAGS \
  -I"$o/network-prototype" "$n/host-default-network.c" -o "$out/host-default-network-resident"
-"$zig" cc -DKOBO_LIBRA2_NATIVE -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -DKOBO_TARGET_LIBRA2 -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW -DFBINK_WITH_BITMAP \
+"$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 $KOBO_PROFILE_CFLAGS -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW -DFBINK_WITH_BITMAP \
  -I"$o/display-bridge-prototype" -I"$fbink" -I"$fbink/i2c-tools/include" "$n/live-display-fast.c" "$fbink/fbink.c" "$fbink/cutef8/dfa.c" "$fbink/cutef8/utf8.c" "$fbink/qimagescale/qimagescale.c" "$fbink/i2c-tools/lib/smbus.c" -lm -o "$out/live-display-resident"
 "$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra "$n/resident-sched.c" -o "$out/resident-sched"
 "$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra "$n/resident-dns-check.c" -o "$out/resident-dns-check"
@@ -38,7 +45,7 @@ n=$here/native
 
 # System-server side: verified baseline94 framework probe with the launcher focus kind.
 mkdir -p "$t/fw/source" "$t/fw/classes" "$t/fw/dex"
-sed 's/captureVirtualFramebuffer(720,960)/captureVirtualFramebuffer(632,840)/' "$o/launcher-prototype/verified-system96/FrameworkProbe-before96.java" > "$t/fw/source/FrameworkProbe.java"
+sed "$( [ "${KOBO_PROFILE:-libra2}" = sage ] && echo 's/^//' || echo 's/captureVirtualFramebuffer(720,960)/captureVirtualFramebuffer(632,840)/')" "$o/launcher-prototype/verified-system96/FrameworkProbe-before96.java" > "$t/fw/source/FrameworkProbe.java"
 f=$o/framework-prototype
 sed 's/eth0/wlan0/g' "$f/HostDefaultConnectivityService.java" > "$t/fw/source/HostDefaultConnectivityService.java"
 "$jdk/bin/javac" -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$t/fw/classes" "$t/fw/source/FrameworkProbe.java" "$o/libra2-prototype/Libra2RuntimeCheck.java" "$f/SurfaceProbe.java" "$o/window-prototype/WindowClient.java" "$f/ActivityLauncher.java" "$f/OfflineSyncAdapterQueries.java" "$f/OfflineConnectivityService.java" "$t/fw/source/HostDefaultConnectivityService.java" "$f/HostWifiQueries.java" "$f/NoOutputAudioQueries.java" "$f/WebViewBootstrap.java" "$f/InstallProbe.java" "$f/ApkIdentityCache.java" "$here/framework/LiveFocusService.java" "$f/AccessibilityBootstrap.java" "$f/StartupServiceGrace.java" "$f/StartupServiceGracePolicy.java" "$f/PackageProcessRegistry.java" 2>"$t/fw.log"

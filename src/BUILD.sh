@@ -6,6 +6,13 @@
 # system clang and python3 used by the kernel module build.
 # The resident launcher has its own script: src/resident/build.sh.
 set -eu
+# Device profile (Koboweread-Sage): KOBO_PROFILE=sage builds for the Kobo Sage
+# (720x960 rendered, scaled x2 by the bridge); default libra2 is unchanged.
+case "${KOBO_PROFILE:-libra2}" in
+ sage) KOBO_PROFILE_CFLAGS="-DKOBO_TARGET_LIBRA2 -DKOBO_TARGET_SAGE";;
+ libra2) KOBO_PROFILE_CFLAGS="-DKOBO_LIBRA2_NATIVE -DKOBO_TARGET_LIBRA2";;
+ *) echo "UNKNOWN_KOBO_PROFILE ${KOBO_PROFILE}" >&2;exit 2;;
+esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 tools=${KOBO_TOOLS:-$root/tools}  # toolchain directory (bootstrap.sh)
 jdk_home=$tools/jdk17/Contents/Home;[ -d "$jdk_home" ] || jdk_home=$tools/jdk17  # macOS bundle or Linux layout
@@ -38,18 +45,18 @@ for t in loop-cache startup-trace fb-watch fb-seq-watch audit-runtime-fds;do "$z
  -I"$jdk/include" -I"$src/resident-v197/shim" jit-config.c "$sysroot/system/lib/libc.so" "$sysroot/system/lib/libdl.so" -o "$out/libkobo_jit_config.so")
 
 # SurfaceFlinger single-buffer variant of Codex's virtual framebuffer shim.
-(cd "$src/fbshim" && "$zig" cc -DKOBO_LIBRA2_NATIVE -DKOBO_TARGET_LIBRA2 -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector \
+(cd "$src/fbshim" && "$zig" cc $KOBO_PROFILE_CFLAGS -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector \
  -isystem "$h/arm-linux-any" -isystem "$h/any-linux-any" kobo-virtual-fb.c "$sysroot/system/lib/libc.so" \
  -Wl,--version-script=fb.exports -o "$out/libkobo_fb-hwc.so")
 
 # HWC 1.1 (bionic shared library, AOSP android-7.0.0_r1 headers).
-(cd "$src/hwc" && "$zig" cc -DKOBO_LIBRA2_NATIVE -DKOBO_TARGET_LIBRA2 -target arm-linux-gnueabi -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -Wall -Wextra \
+(cd "$src/hwc" && "$zig" cc $KOBO_PROFILE_CFLAGS -target arm-linux-gnueabi -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -Wall -Wextra \
  -shared -fPIC -nostdlib -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fvisibility=hidden \
  -I"$aosp" -Iinclude-shim $bionic_inc hwcomposer.c "$sysroot/system/lib/libc.so" "$sysroot/system/lib/libhardware.so" \
  -Wl,-soname,hwcomposer.default.so -o "$out/hwcomposer.default.so")
 
 # Display bridge (static, FBInk), with Codex's bridge headers.
-"$zig" cc -DKOBO_LIBRA2_NATIVE -DKOBO_TARGET_LIBRA2 -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW \
+"$zig" cc $KOBO_PROFILE_CFLAGS -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW \
  -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 \
  -I"$up/display-bridge-prototype" -I"$fbink" -I"$fbink/i2c-tools/include" \
  "$src/display-bridge/live-display-fast.c" "$fbink/fbink.c" "$fbink/qimagescale/qimagescale.c" "$fbink/i2c-tools/lib/smbus.c" -lm -o "$out/live-display-fast"

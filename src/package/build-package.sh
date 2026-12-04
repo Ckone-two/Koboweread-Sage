@@ -81,6 +81,13 @@ cp "$w/tools/e2fsck" "$w/tools/tune2fs" "$w/tools/kobo-pageprefetch" "$R/"
 d=$top/src/resident-$tag/device
 for f in launch-resident.sh resident-ctl.sh run-resident-session.sh run-native-weread-resident.sh resident-loop.sh plugin-main-resident.lua \
  plugin-meta.lua check-shutdown.sh compile-menu.sh relaunch.sh io-tune $tag-wal.sh $tag-wal.lua boot-prefetch.list;do cp "$d/$f" "$R/$f";done
+# Kobo Sage (KOBO_PROFILE=sage): 720x960 virtual framebuffer, two halves of
+# 960 rows at 720*4 bytes, instead of the Libra 2's 1264x1680 (5056 x 3360).
+if [ "${KOBO_PROFILE:-libra2}" = sage ];then
+ printf 'sage-4.9.56-720x960\n' > "$h/device-profile"
+ perl -pi -e 's/bs=5056 count=3360/bs=2880 count=1920/; s/bs=5056 seek=3360/bs=2880 seek=1920/' "$R/run-native-weread-resident.sh"
+ [ "$(grep -c 'bs=2880 ' "$R/run-native-weread-resident.sh")" = 2 ] && ! grep -q 'bs=5056' "$R/run-native-weread-resident.sh" || { echo PACKAGE_SAGE_FB_SIZE_FAILED >&2;exit 5; }
+fi
 F=$h/fast-$tag
 cp "$w/fast/animation-scales.dex" "$w/fast/audit-runtime-fds" "$w/fast/libkobo_fb-hwc.so" "$w/fast/loop-cache" "$F/"
 cp "$w/tools/kobo-mkswap" "$w/tools/kobo-squeeze" "$w/shim/libkobo_jit_config.so" "$F/"
