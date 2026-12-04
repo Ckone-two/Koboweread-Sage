@@ -131,6 +131,8 @@ static int read_state(int fd,uint32_t state[6]){
  return (state[5]&0x80000000u)?1:0;
 }
 #define PARTIAL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/fast-v197/partial-disabled"
+/* Kobo Sage: present = every frame is a whole-screen update (the old scaled behaviour). */
+#define SCALED_PARTIAL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/fast-v197/scaled-partial-disabled"
 /* Frame polling: 20 ms (a page turn waited 50 ms on average at 100 ms for the
  * bridge to notice the new frame). Off: back to 100 ms. */
 #define FASTPOLL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/resident-v197/bridgepoll-disabled"
@@ -420,12 +422,6 @@ int main(int argc,char **argv){
    * Keep the last painted frame for the next text or candidate update. */
   if(typing && changed && ry+rh<=HEIGHT/10 && rw<=16 && rh<=HEIGHT/32)
    continue;
-#if SCALE != 1
-  for(int y=0;y<HEIGHT;y++)for(int x=0;x<WIDTH;x++){
-   unsigned char v=gray[y*WIDTH+x];size_t at=(size_t)(y*SCALE)*(WIDTH*SCALE)+x*SCALE;
-   for(int dy=0;dy<SCALE;dy++)for(int dx=0;dx<SCALE;dx++)scaled[at+dy*WIDTH*SCALE+dx]=v;
-  }
-#endif
   double paint_begin=now();
   cfg.is_flashing=needs_full_refresh(frames,partials,now()-last_full,refresh_pending);
   if(typing)cfg.is_flashing=false;
@@ -442,12 +438,31 @@ int main(int argc,char **argv){
     cfg.is_flashing=true;cfg.wfm_mode=WFM_GC16;
    }
   }
-  int whole=cfg.is_flashing || !partial_enabled || !changed || (rw==WIDTH && rh==HEIGHT) || SCALE!=1;
+#if SCALE == 1
+  int whole=cfg.is_flashing || !partial_enabled || !changed || (rw==WIDTH && rh==HEIGHT);
+#else
+  int whole=cfg.is_flashing || !partial_enabled || !changed || (rw==WIDTH && rh==HEIGHT) || access(SCALED_PARTIAL_DISABLED,F_OK)==0;
+#endif
   if(typing && !whole && !wiped && rh<=HEIGHT/7 && rw*rh<=PIXELS/8)
    cfg.wfm_mode=WFM_DU;
   int bands=0;
+#if SCALE == 1
   if(typing && !whole && !wiped && cfg.wfm_mode!=WFM_DU)
    bands=submit_typing_bands(fb,gray,previous,cfg);
+#else
+  /* Scaled panels (Kobo Sage): a partial update is a full-width band, so it
+   * is one contiguous slice of the scaled frame (no copy, no extra buffer),
+   * and only its rows are scaled. Outside the band the scaled frame already
+   * holds this frame: changed_rect bounds every difference from the last
+   * painted frame, and scaled always holds that frame. */
+  (void)submit_typing_bands;
+  if(!whole){rx=0;rw=WIDTH;}
+  for(int y=whole?0:ry,y_end=whole?HEIGHT:ry+rh;y<y_end;y++){
+   unsigned char *row=scaled+(size_t)(y*SCALE)*(WIDTH*SCALE);
+   for(int x=0;x<WIDTH;x++){unsigned char v=gray[y*WIDTH+x];for(int dx=0;dx<SCALE;dx++)row[x*SCALE+dx]=v;}
+   for(int dy=1;dy<SCALE;dy++)memcpy(row+(size_t)dy*WIDTH*SCALE,row,(size_t)WIDTH*SCALE);
+  }
+#endif
   if(bands>0){
    cfg.wfm_mode=WFM_DU;
    printf("LIVE_DISPLAY_IME_BANDS count=%d sequence=%u\n",bands,before[5]);
@@ -455,6 +470,7 @@ int main(int argc,char **argv){
   }else if(wiped)submitted=0;
   else if(whole){rx=0;ry=0;rw=WIDTH;rh=HEIGHT;submitted=fbink_print_raw_data(fb,scaled,WIDTH*SCALE,HEIGHT*SCALE,PHYSICAL_PIXELS,0,0,&cfg);}
   else{
+#if SCALE == 1
    region=previous;
    for(int r=0;r<rh;r++)memcpy(region+(size_t)r*rw,gray+(size_t)(ry+r)*WIDTH+rx,(size_t)rw);
    FBInkConfig part=cfg;part.halign=NONE;part.valign=NONE;
@@ -463,6 +479,16 @@ int main(int argc,char **argv){
     cfg.wfm_mode=part.wfm_mode=use_reagl?WFM_REAGL:WFM_AUTO;
     submitted=fbink_print_raw_data(fb,region,rw,rh,(size_t)rw*rh,(short)rx,(short)ry,&part);
    }
+#else
+   region=scaled+(size_t)(ry*SCALE)*(WIDTH*SCALE);
+   const int pw=WIDTH*SCALE,ph=rh*SCALE;
+   FBInkConfig part=cfg;part.halign=NONE;part.valign=NONE;
+   submitted=fbink_print_raw_data(fb,region,pw,ph,(size_t)pw*ph,0,(short)(ry*SCALE),&part);
+   if(submitted<0 && cfg.wfm_mode==WFM_DU){
+    cfg.wfm_mode=part.wfm_mode=use_reagl?WFM_REAGL:WFM_AUTO;
+    submitted=fbink_print_raw_data(fb,region,pw,ph,(size_t)pw*ph,0,(short)(ry*SCALE),&part);
+   }
+#endif
   }
   if(submitted<0 && use_reagl && !cfg.is_flashing){
    printf("LIVE_DISPLAY_REAGL_SUBMIT_FAILED_FALLBACK_GC16 error=%d\n",submitted);
