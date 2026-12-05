@@ -38,8 +38,34 @@ write_state(){
  printf 'stage=%s\nexit=%s\nphase=%s\nstarted_uptime=%s\nmode=resident\nround=1\nrounds=1\n' "$1" "$2" "$phase" "$started_uptime" > "$state.new"
  mv "$state.new" "$state"
 }
+# Kobo Sage (Koboweread-Sage): the kernel OOM killer must pick Android, never
+# KOReader, Nickel or the SSH server (the Sage has 340 MB). They get -1000 for
+# the session and their previous value back afterwards (only if the same
+# process is still there); this script and the session it starts get 500.
+protected=
+protect_host(){
+ case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) :;; *) return 0;;esac
+ for p in /proc/[0-9]*;do
+  c=$( { tr '\0' ' ' < "$p/cmdline"; } 2>/dev/null || :)
+  case "$c" in *dropbear*|*reader.lua*|*koreader.sh*|*nickel*) :;; *) continue;;esac
+  pid=${p#/proc/};old=$(cat "$p/oom_score_adj" 2>/dev/null || :);start=$(awk '{print $22}' "$p/stat" 2>/dev/null || :)
+  [ -n "$old" ] && [ -n "$start" ] && [ "$old" != -1000 ] || continue
+  echo -1000 > "$p/oom_score_adj" 2>/dev/null && protected="$protected $pid:$start:$old"
+ done
+ echo 500 > /proc/self/oom_score_adj
+ # Its own file: the session log is truncated when the session starts.
+ echo "RESIDENT_OOM_PROTECTED${protected:- none}" > "$base/resident-v197-oom.log"
+}
+unprotect_host(){
+ for e in $protected;do
+  pid=${e%%:*};rest=${e#*:};start=${rest%%:*};old=${rest#*:}
+  [ "$(awk '{print $22}' "/proc/$pid/stat" 2>/dev/null || :)" = "$start" ] && echo "$old" > "/proc/$pid/oom_score_adj" 2>/dev/null || :
+ done
+ protected=
+}
 cleanup(){
  code=$?;trap - EXIT
+ unprotect_host
  printf 'state=stopped\nexit=%s\n' "$code" > "$public.new";mv "$public.new" "$public"
  rm -f "$lock/owner";rmdir "$lock" 2>/dev/null || :
  exit "$code"
@@ -54,6 +80,7 @@ rm -f "$base/resident-v197-shutdown-request"
 printf 'state=starting\n' > "$public.new";mv "$public.new" "$public"
 started_uptime=$(awk '{print $1}' /proc/uptime)
 write_state starting pending
+protect_host
 /usr/bin/env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin \
  KOBO_WEREAD_HEAP_HEADROOM=0 KOBO_WEREAD_DISPLAY_CADENCE=30 KOBO_WEREAD_DISPLAY_PROFILE="$display_profile" KOBO_WEREAD_STARTUP_PROFILE=reading KOBO_WEREAD_REUSE=1 KOBO_WEREAD_NATIVE_AUDIO=1 \
  KOBO_WEREAD_HOST_NETWORK=1 KOBO_WEREAD_HOST_NETWORK_STATE=1 \

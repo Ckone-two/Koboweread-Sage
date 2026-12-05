@@ -208,7 +208,7 @@ function Installer:addToMainMenu(items)
                 end
             end },
             { text = "说明", callback = function()
-                UIManager:show(InfoMessage:new { text = "适用于 Kobo Libra 2（固件 4.34.20097 或 4.38.23852）或 Libra Colour（固件 4.42.23303）上的 KOReader。安装后在本菜单启动 Android 启动器，再打开微信读书。\n\n安装位置：" .. base .. "\n微信读书需要联网，首次使用要同意协议并用微信扫码登录。", timeout = 20 })
+                UIManager:show(InfoMessage:new { text = "适用于 Kobo Libra 2（固件 4.34.20097 或 4.38.23852）、Libra Colour（固件 4.42.23303）或 Sage（固件 4.38.23852，需 Sage 版安装包）上的 KOReader。安装后在本菜单启动 Android 启动器，再打开微信读书。\n\n安装位置：" .. base .. "\n微信读书需要联网，首次使用要同意协议并用微信扫码登录。", timeout = 20 })
             end },
         },
     }

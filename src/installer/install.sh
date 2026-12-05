@@ -1,5 +1,5 @@
 #!/bin/sh
-# WeRead 1.8.8 for Kobo Libra 2 / Libra Colour: installer, started by the KOReader plugin
+# WeRead 1.8.8 for Kobo Libra 2 / Libra Colour / Sage: installer, started by the KOReader plugin
 # (wereadkobo.koplugin) in the background:
 #   sh install.sh PLUGIN_DIR
 # Reads PLUGIN_DIR/payload/ (host.tar.gz, rootfs.tar.xz,
@@ -122,7 +122,7 @@ if [ -e "$base" ];then
  # Update package-owned files only. Preserve flags, settings and data.
  find . -type f | sed 's@^./@@' | while IFS= read -r f;do
   case "$f" in
-   device-profile|display-cadence|display-profile|resident-*/io-tune|fast-*/*-disabled|fast-*/*-enabled)
+   device-profile|display-cadence|display-profile|resident-*/io-tune|fast-*/lcd-density|fast-*/*-disabled|fast-*/*-enabled)
     [ ! -e "$base/$f" ] || continue
     # A missing switch can be an explicit user choice.
     case "$f" in fast-*/*-disabled|fast-*/*-enabled) continue;;esac;;

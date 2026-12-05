@@ -1,6 +1,6 @@
-微信读书 1.8.8 安装包（Kobo Libra 2 / Libra Colour + KOReader）
+微信读书 1.8.8 安装包（Kobo Libra 2 / Libra Colour / Sage + KOReader）
 
-适用：Kobo Libra 2（固件 4.34.20097 或 4.38.23852），或 Kobo Libra Colour（固件 4.42.23303）；KOReader 装在 .adds/koreader。
+适用：Kobo Libra 2（固件 4.34.20097 或 4.38.23852），或 Kobo Libra Colour（固件 4.42.23303），或 Kobo Sage（固件 4.38.23852，只能用 Sage 版安装包）；KOReader 装在 .adds/koreader。
 需要：约 2.3 GB 可用空间；Wi-Fi；一个微信账号（扫码登录）。
 
 安装
@@ -19,3 +19,12 @@
 注意
 - 实测同一账号在同一台 Kobo 的两个微信读书版本之间只能保持一边登录；登录新安装会让另一边退出。
 - Android 所需的内核模块按固件内核分别提供；安装包里没有当前内核的模块时安装会停止。4.34.20097 与 4.38.23852 都在实机上验证过；Libra Colour 4.42.23303 由 Koboweread-Colour 移植。
+
+Kobo Sage（Koboweread-Sage）
+- 画面按 720×960 渲染、放大 2 倍显示，默认显示密度 224（fast-v197/lcd-density）。
+  微信读书字号 18 时一行约 20 个字。要换成别的密度，把 lcd-density 的内容改成想要的数值（100–480，
+  例如 320）；不要删除这个文件，删除后原地升级会重新装上 224。
+- 翻页键：resident-v197/page-keys-swapped 存在时上键下一页、下键上一页（原地升级会保留）。
+- “阅读优化”里的“超时自动休眠”在 Sage 上还没有适配，请保持关闭。
+- 偶尔点击没有反应：触摸屏把手指误认成了手写笔，用手指按住两三秒再点即可。
+- 双键按住 2 秒后松手可回到 Android 启动器；启动器里“返回 KOReader”或按电源键回到 KOReader。
