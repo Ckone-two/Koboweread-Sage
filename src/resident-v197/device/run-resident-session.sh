@@ -69,9 +69,10 @@ entry=$root/lab/native-resolution/weread-process-entry.dex
 watchdog=$root/lab/native-resolution/native-memory-watchdog.sh
 hwdir=$root/system/lib/hw
 propsrv=$root/lab/native-resolution/property-server.so
+natcheck=$root/lab/native-resolution/native-check.dex
 gov=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 mounted=0;loopdev=;native_selected=0;created_lib=0;created_arm=0
-res_bound=;boot_bound=;old_gov=;zram_loaded=0;zram_on=0;old_swappiness=;zram_node=/tmp/kobo-zram0;jit_bound=0;odex_bound=0;inner_bound=0;fblib_bound=0;bridge_bound=0;entry_bound=0;hwdir_bound=0;propsrv_bound=0;watchdog_bound=0;dropper=;pc_loaded=0;pc_node=/tmp/kobo_pagecache
+res_bound=;boot_bound=;old_gov=;zram_loaded=0;zram_on=0;old_swappiness=;zram_node=/tmp/kobo-zram0;jit_bound=0;odex_bound=0;inner_bound=0;fblib_bound=0;bridge_bound=0;entry_bound=0;hwdir_bound=0;propsrv_bound=0;natcheck_bound=0;watchdog_bound=0;dropper=;pc_loaded=0;pc_node=/tmp/kobo_pagecache
 # PackageManagerService treats a system package as changed when its directory's
 # mtime differs from the ft it recorded, and then digests the whole 44.8 MB
 # WebView APK again (signature scheme v2, 2.8 s of every start). Adding and
@@ -113,6 +114,7 @@ cleanup() {
  [ "$watchdog_bound" != 1 ] || umount "$watchdog" || { echo FAST_WATCHDOG_UNBIND_FAILED;code=106; }
  [ "$hwdir_bound" != 1 ] || umount "$hwdir" || { echo FAST_HWDIR_UNBIND_FAILED;code=106; }
  [ "$propsrv_bound" != 1 ] || umount "$propsrv" || { echo FAST_PROPSRV_UNBIND_FAILED;code=106; }
+ [ "$natcheck_bound" != 1 ] || umount "$natcheck" || { echo FAST_NATCHECK_UNBIND_FAILED;code=106; }
  [ "$entry_bound" != 1 ] || umount "$entry" || { echo FAST_ENTRY_UNBIND_FAILED;code=106; }
  [ "$bridge_bound" != 1 ] || umount "$bridge" || { echo FAST_BRIDGE_UNBIND_FAILED;code=106; }
  [ "$fblib_bound" != 1 ] || umount "$fblib" || { echo FAST_FBLIB_UNBIND_FAILED;code=106; }
@@ -517,16 +519,22 @@ echo RESIDENT_COMPONENTS_BOUND
 # fixes ro.sf.lcd_density=320, the Libra 1264x1680 value; on the Sage's 720x960 that
 # is only 360 dp wide. fast/lcd-density (one number, 100..480) binds a build that
 # takes the value from data/local/tmp/kobo-lcd-density instead; no file = 320 as before.
+# The display check (native-check.dex, run as a system process) asserts 320, so its
+# variant that accepts the configured value is bound with it: both or neither.
 rm -f "$root/data/local/tmp/kobo-lcd-density"
 if [ -f "$fast/lcd-density" ];then
  dpi=$(tr -d ' \n\r' < "$fast/lcd-density")
  case "$dpi" in [1-4][0-9][0-9]) [ "$dpi" -ge 100 ] && [ "$dpi" -le 480 ] || dpi=;; *) dpi=;; esac
  if [ -n "$dpi" ];then
-  [ "$(sha256sum "$fast/property-server-density.so" | awk '{print $1}')" = "$(cat "$fast/property-server-density.so.sha256")" ] || { echo FAST_DENSITY_HASH_MISMATCH;exit 105; }
+  for f in property-server-density.so native-check-density.dex;do
+   [ "$(sha256sum "$fast/$f" | awk '{print $1}')" = "$(cat "$fast/$f.sha256")" ] || { echo FAST_DENSITY_HASH_MISMATCH file=$f;exit 105; }
+  done
   echo "$dpi" > "$root/data/local/tmp/kobo-lcd-density"
   chmod 0444 "$root/data/local/tmp/kobo-lcd-density"
   mount --bind "$fast/property-server-density.so" "$propsrv"
   propsrv_bound=1
+  mount --bind "$fast/native-check-density.dex" "$natcheck"
+  natcheck_bound=1
   echo "FAST_LCD_DENSITY dpi=$dpi"
  else echo FAST_LCD_DENSITY_INVALID;fi
 fi

@@ -123,6 +123,13 @@ if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  "$top/tools/ziglang/zig" cc -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector -DKOBO_LIBRA2_NATIVE \
   "$w/property-server-density.c" "$G/system/lib/libc.so" -o "$F/property-server-density.so"
  sha256 "$F/property-server-density.so" > "$F/property-server-density.so.sha256"
+ # Its display check, accepting the configured density instead of 320 (bound together).
+ mkdir -p "$w/natcheck/src" "$w/natcheck/c" "$w/natcheck/d"
+ perl -0 "$top/src/sage-tools/native-check-density.pl" < "$top/upstream/codex-kobo-android/libra2-prototype/NativeResolutionCheck.java" > "$w/natcheck/src/NativeResolutionCheck.java"
+ "$jdk/bin/javac" -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$KOBO_TOOLS/android/android.jar" -d "$w/natcheck/c" "$w/natcheck/src/NativeResolutionCheck.java"
+ "$jdk/bin/java" -cp "$KOBO_TOOLS/android/d8.jar" com.android.tools.r8.D8 --min-api 24 --lib "$KOBO_TOOLS/android/android.jar" --output "$w/natcheck/d" "$w/natcheck/c/"*.class
+ cp "$w/natcheck/d/classes.dex" "$F/native-check-density.dex"
+ sha256 "$F/native-check-density.dex" > "$F/native-check-density.dex.sha256"
 fi
 
 # 4. Android image tree from the recipe.
