@@ -41,7 +41,13 @@ write_state(){
 # Kobo Sage (Koboweread-Sage): the kernel OOM killer must pick Android, never
 # KOReader, Nickel or the SSH server (the Sage has 340 MB). They get -1000 for
 # the session and their previous value back afterwards (only if the same
-# process is still there); this script and the session it starts get 500.
+# process is still there). This script and the session it starts get -800
+# (2026-12-05, M5 3): the kernel's lowmemorykiller picks the largest process at
+# the highest oom_score_adj, and at 500 it killed the session's own scripts and
+# daemons (dns proxy, process broker, log capture) under the native set, so the
+# session died with no cleanup. At -800 only Android's apps (uid >= 10000, their
+# value set by ActivityManager; run-resident-session.sh lifts any app it finds
+# below 0 to 500) are left to it; KOReader, Nickel and SSH stay last at -1000.
 protected=
 protect_host(){
  case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) :;; *) return 0;;esac
@@ -52,9 +58,9 @@ protect_host(){
   [ -n "$old" ] && [ -n "$start" ] && [ "$old" != -1000 ] || continue
   echo -1000 > "$p/oom_score_adj" 2>/dev/null && protected="$protected $pid:$start:$old"
  done
- echo 500 > /proc/self/oom_score_adj
+ echo -800 > /proc/self/oom_score_adj
  # Its own file: the session log is truncated when the session starts.
- echo "RESIDENT_OOM_PROTECTED${protected:- none}" > "$base/resident-v197-oom.log"
+ echo "RESIDENT_OOM_PROTECTED${protected:- none} self=$(cat /proc/self/oom_score_adj)" > "$base/resident-v197-oom.log"
 }
 unprotect_host(){
  for e in $protected;do

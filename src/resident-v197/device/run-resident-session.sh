@@ -427,6 +427,13 @@ if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
   while :;do
    for p in /proc/[0-9]*;do
     a=$(cat "$p/oom_score_adj" 2>/dev/null) || continue
+    # Apps (uid >= 10000) start with the broker's -800: lift them to 500 until
+    # ActivityManager sets theirs (0 for the one in front, more for the others).
+    if [ "$a" -lt 0 ] 2>/dev/null && [ "$(readlink "$p/root" 2>/dev/null)" = "$root" ] &&
+       [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" -ge 10000 ] 2>/dev/null;then
+     echo 500 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT_APP pid=${p#/proc/} comm=$(cat "$p/comm" 2>/dev/null) from=$a"
+     continue
+    fi
     [ "$a" -gt -800 ] 2>/dev/null || continue
     c=$(cat "$p/comm" 2>/dev/null) || continue
     want=0
