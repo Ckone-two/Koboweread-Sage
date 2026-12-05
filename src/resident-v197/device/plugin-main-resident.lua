@@ -291,6 +291,8 @@ function WeReadLab:holdAwake(grace)
     if self.keep_awake then return end
     self.keep_awake = true
     self.launch_grace = grace or 0
+    -- The public session state when the grace began (see monitor_task).
+    self.awake_state = read(base .. "resident-v197-state")
     local shared = PluginShare.kobo_weread_awake
     if not shared then
         shared = { count = 0, previous = PluginShare.pause_auto_suspend }
@@ -327,9 +329,17 @@ function WeReadLab:holdAwake(grace)
             self.launch_grace = 5
         end
         -- A resident Android in the background must not keep the Kobo awake.
+        -- Koboweread-Sage (2026-12-05): back from the background, KOReader is
+        -- paused as soon as Android is in front, often before stage() leaves
+        -- "background", so the grace was not cleared; after the exit key it ran
+        -- out tick by tick (26 s with the old screen, and the next power press
+        -- suspended KOReader). A changed state file that says background
+        -- means Android went to the front and came back: release now.
+        local public = read(base .. "resident-v197-state")
+        local returned = public ~= self.awake_state and public ~= nil and public:match("^state=background\n") ~= nil
         if controllerAlive() and stage() ~= "background" then
             self.launch_grace = 0
-        elseif self.launch_grace > 0 then
+        elseif self.launch_grace > 0 and not returned then
             self.launch_grace = self.launch_grace - 1
         else
             local show_failure = self.show_progress and stage() == "failed"
