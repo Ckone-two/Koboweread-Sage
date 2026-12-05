@@ -72,7 +72,7 @@ propsrv=$root/lab/native-resolution/property-server.so
 natcheck=$root/lab/native-resolution/native-check.dex
 gov=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 mounted=0;loopdev=;native_selected=0;created_lib=0;created_arm=0
-res_bound=;boot_bound=;old_gov=;zram_loaded=0;zram_on=0;old_swappiness=;zram_node=/tmp/kobo-zram0;jit_bound=0;odex_bound=0;inner_bound=0;fblib_bound=0;bridge_bound=0;entry_bound=0;hwdir_bound=0;propsrv_bound=0;natcheck_bound=0;watchdog_bound=0;dropper=;pc_loaded=0;pc_node=/tmp/kobo_pagecache
+res_bound=;boot_bound=;old_gov=;zram_loaded=0;zram_on=0;old_swappiness=;zram_node=/tmp/kobo-zram0;jit_bound=0;odex_bound=0;inner_bound=0;fblib_bound=0;bridge_bound=0;entry_bound=0;hwdir_bound=0;propsrv_bound=0;natcheck_bound=0;watchdog_bound=0;dropper=;sysprot=;pc_loaded=0;pc_node=/tmp/kobo_pagecache
 # PackageManagerService treats a system package as changed when its directory's
 # mtime differs from the ft it recorded, and then digests the whole 44.8 MB
 # WebView APK again (signature scheme v2, 2.8 s of every start). Adding and
@@ -88,6 +88,7 @@ cleanup() {
  trap - EXIT INT TERM
  if [ -n "${prefetch:-}" ];then kill "$prefetch" 2>/dev/null || :;wait "$prefetch" 2>/dev/null || :;fi
  if [ -n "$dropper" ];then kill "$dropper" 2>/dev/null || :;wait "$dropper" 2>/dev/null || :;fi
+ if [ -n "$sysprot" ];then kill "$sysprot" 2>/dev/null || :;wait "$sysprot" 2>/dev/null || :;fi
  if [ -n "${io_old:-}" ];then set -- $io_old;echo "$1" > /sys/block/mmcblk0/queue/scheduler;echo "$2" > /sys/block/mmcblk0/queue/read_ahead_kb;echo "FAST_IO_TUNE_RESTORED scheduler=$1 sd_ra=$2";fi
  if [ "$zram_on" = 1 ];then swapoff "$zram_node" && echo FAST_ZRAM_SWAP_OFF || { echo FAST_ZRAM_SWAPOFF_FAILED;code=106; };fi
  [ -z "$old_swappiness" ] || echo "$old_swappiness" > /proc/sys/vm/swappiness
@@ -411,6 +412,38 @@ if [ "$dio_on" = 0 ] && [ "${KOBO_FAST_DROP_LOOP_CACHE:-1}" = 1 ] && [ ! -e "$fa
  "$fast/loop-cache" drop "$image" 3 2592000 $$ "$pc_node" > "$fast/loop-cache.log" 2>&1 &
  dropper=$!
  echo FAST_LOOP_CACHE_DROPPER_STARTED module=1
+fi
+# Kobo Sage, M5 3 (2026-12-05): the kernel's lowmemorykiller (minfree 6/8/16/64 MB at
+# adj 0/1/6/12, i.e. oom_score_adj 0/58/352/705) kills the largest process at the highest
+# oom_score_adj. Everything here runs at 500 (launch-resident.sh), so under the native set's
+# pressure SurfaceFlinger, whose RSS holds every window buffer, could go before WeRead (no
+# log: SIGKILL) and the whole display died. Every 3 s, Android's system processes
+# (surfaceflinger, servicemanager, uid 1000: system_server) and the host bridge and touch
+# helpers are lowered to -800: apps (WeRead, launcher) stay at 500 and go first, while
+# KOReader, dropbear and Nickel (-1000) are still the last. Only ever lowered to -800,
+# never raised. Off with fast/sysprotect-disabled.
+if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
+ (
+  while :;do
+   for p in /proc/[0-9]*;do
+    a=$(cat "$p/oom_score_adj" 2>/dev/null) || continue
+    [ "$a" -gt -800 ] 2>/dev/null || continue
+    c=$(cat "$p/comm" 2>/dev/null) || continue
+    want=0
+    if [ "$(readlink "$p/root" 2>/dev/null)" = "$root" ];then
+     case "$c" in surfaceflinger|servicemanager) want=1;;
+      *) [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" = 1000 ] && want=1;;
+     esac
+    else
+     case "$(readlink "$p/exe" 2>/dev/null)" in "$root"/lab/native-resolution/live-display|"$root"/lab/native-resolution/touch-forward|"$res"/live-display-resident|"$res"/touch-forward-resident|"$fast"/sage-native/live-display-resident|"$fast"/sage-native/touch-forward-resident) want=1;; esac
+    fi
+    [ "$want" = 1 ] && echo -800 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT pid=${p#/proc/} comm=$c from=$a"
+   done
+   sleep 3
+  done
+ ) &
+ sysprot=$!
+ echo FAST_SYSPROTECT_STARTED adj=-800
 fi
 if [ "${KOBO_FAST_JIT_PROFILES:-1}" = 1 ];then
  # libkobo_jit_config.so: profiles + heap headroom; -noheap: profiles only (A/B).
