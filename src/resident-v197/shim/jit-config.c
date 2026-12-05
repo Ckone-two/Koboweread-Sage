@@ -28,6 +28,13 @@ int __system_property_get(const char *name,char *value){
   * runtime: about 8.5 MB of cache, so shelf covers are decoded again after
   * every book. 96m unless the session left kobo-memclass-disabled. */
  if(uid==10007 && !strcmp(name,"dalvik.vm.heapgrowthlimit") && access("/data/local/tmp/kobo-memclass-disabled",0))setting="96m";
+ /* Kobo Sage native 1440x1920 (M5 3, 2026-12-05): ART reserves dalvik.vm.heapsize
+  * (128m) as one anonymous mapping at start; with the larger display buffers the
+  * kernel's overcommit heuristic refused it and the launcher died in startVm
+  * (blank launcher). The session leaves kobo-small-heap with the native set:
+  * the launcher (uid 10000) then reserves 64m, growth limit 48m. */
+ if(uid==10000 && (!strcmp(name,"dalvik.vm.heapsize")||!strcmp(name,"dalvik.vm.heapgrowthlimit")) && !access("/data/local/tmp/kobo-small-heap",0))
+  setting=strcmp(name,"dalvik.vm.heapsize")?"48m":"64m";
  /* System services nothing here uses, skipped by SystemServer's own
   * config.disable_* switches (system_server only): network time polling,
   * OTA dexopt, Wi-Fi RTT, the sampling profiler, serial ports, media

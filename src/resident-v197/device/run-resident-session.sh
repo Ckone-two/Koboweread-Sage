@@ -491,13 +491,15 @@ res_bind(){ # file target
 # data/local/tmp/kobo-display-size tells the inner script (framebuffer file) and the display
 # check which size to expect. Needs the HWC and a valid lcd-density.
 sage_native=0;nat=$fast/sage-native
-rm -f "$root/data/local/tmp/kobo-display-size"
+rm -f "$root/data/local/tmp/kobo-display-size" "$root/data/local/tmp/kobo-small-heap"
 if [ "$sage" = 1 ] && [ -e "$fast/sage-native-enabled" ];then
  [ ! -e "$fast/hwc-disabled" ] || { echo FAST_SAGE_NATIVE_NEEDS_HWC;exit 105; }
  for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident;do
   [ -f "$nat/$f" ] && [ ! -L "$nat/$f" ] && [ "$(sha256sum "$nat/$f" | awk '{print $1}')" = "$(cat "$nat/$f.sha256" 2>/dev/null)" ] || { echo FAST_SAGE_NATIVE_HASH_MISMATCH file=$f;exit 105; }
  done
  sage_native=1
+ # The launcher's ART heap reservation, smaller (jit-config shim): see kobo-small-heap there.
+ : > "$root/data/local/tmp/kobo-small-heap"
 fi
 if [ "$sage" = 1 ];then
  if [ "$sage_native" = 1 ];then echo 1440x1920;else echo 720x960;fi > "$root/data/local/tmp/kobo-display-size"
