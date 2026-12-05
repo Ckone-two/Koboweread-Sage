@@ -117,6 +117,12 @@ for f in animation-scales.dex audit-runtime-fds kobo-mkswap kobo-squeeze libkobo
 if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  "$top/tools/ziglang/zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra "$top/src/sage-tools/loop-dio.c" -o "$F/loop-dio"
  sha256 "$F/loop-dio" > "$F/loop-dio.sha256"
+ # Display density chosen on the host (fast-v197/lcd-density): the image's property server
+ # with the fixed 320 replaced by data/local/tmp/kobo-lcd-density (run-resident-session.sh binds it).
+ perl -0 "$top/src/sage-tools/property-server-density.pl" < "$top/upstream/codex-kobo-android/installation-prototype/property-server.c" > "$w/property-server-density.c"
+ "$top/tools/ziglang/zig" cc -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector -DKOBO_LIBRA2_NATIVE \
+  "$w/property-server-density.c" "$G/system/lib/libc.so" -o "$F/property-server-density.so"
+ sha256 "$F/property-server-density.so" > "$F/property-server-density.so.sha256"
 fi
 
 # 4. Android image tree from the recipe.
