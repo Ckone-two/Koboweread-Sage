@@ -10,11 +10,21 @@
  * half size and the bridge scales by 2.
  * Touch (Elan, raw 1919x1439 landscape): FBInk reports touchSwapAxes=1,
  * touchMirrorX=1, i.e. portrait x = 1439 - raw y, portrait y = raw x. */
+#ifdef KOBO_SAGE_NATIVE
+/* M5 3 (2026-12-05): the native set (fast-v197/sage-native, switch
+ * fast-v197/sage-native-enabled): Android renders the full panel, no scaling. */
+#define KOBO_FB_WIDTH 1440
+#define KOBO_FB_HEIGHT 1920
+#define KOBO_FB_SCALE 1
+#define KOBO_EXIT_HOLD_SCALE 2
+#define KOBO_FB_PIXCLOCK_30 12056
+#else
 #define KOBO_FB_WIDTH 720
 #define KOBO_FB_HEIGHT 960
 #define KOBO_FB_SCALE 2
 #define KOBO_EXIT_HOLD_SCALE 1
 #define KOBO_FB_PIXCLOCK_30 48225
+#endif
 #define KOBO_FB_WIDTH_MM 122
 #define KOBO_FB_HEIGHT_MM 163
 #define KOBO_TOUCH_NAME "Elan Touchscreen"

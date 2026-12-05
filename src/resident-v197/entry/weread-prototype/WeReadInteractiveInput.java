@@ -165,7 +165,7 @@ public final class WeReadInteractiveInput {
   final android.graphics.Point bounds=new android.graphics.Point();
   ((android.view.WindowManager)context.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealSize(bounds);
   final int width=bounds.x,height=bounds.y;
-  if(!((width==720 && height==960)||(width==632 && height==840)||(width==1264 && height==1680)))throw new SecurityException("Unsupported runtime display");
+  if(!((width==720 && height==960)||(width==1440 && height==1920)||(width==632 && height==840)||(width==1264 && height==1680)))throw new SecurityException("Unsupported runtime display");
   PackageInfo info=context.getPackageManager().getPackageInfo("com.tencent.weread.eink",PackageManager.GET_SIGNATURES);
   if(info.applicationInfo.uid!=10007 || info.signatures==null || info.signatures.length!=1)throw new SecurityException("Unexpected installed app identity");
   StringBuilder cert=new StringBuilder();for(byte b:MessageDigest.getInstance("SHA-256").digest(info.signatures[0].toByteArray()))cert.append(String.format(java.util.Locale.US,"%02x",b&255));

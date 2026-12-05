@@ -485,6 +485,29 @@ res_bind(){ # file target
  [ -f "$2" ] && [ ! -L "$2" ] || { echo "RESIDENT_TARGET_MISSING target=$2";exit 105; }
  mount --bind "$res/$1" "$2";res_bound="$2 $res_bound"
 }
+# Kobo Sage, M5 3 (2026-12-05): the native 1440x1920 set. fast/sage-native-enabled binds
+# fast/sage-native (fb shim, HWC, fb probe, bridge, touch: built with KOBO_SAGE_NATIVE) instead
+# of the 720x960 programs, and doubles lcd-density (224 -> 448: the same dp, the same text size).
+# data/local/tmp/kobo-display-size tells the inner script (framebuffer file) and the display
+# check which size to expect. Needs the HWC and a valid lcd-density.
+sage_native=0;nat=$fast/sage-native
+rm -f "$root/data/local/tmp/kobo-display-size"
+if [ "$sage" = 1 ] && [ -e "$fast/sage-native-enabled" ];then
+ [ ! -e "$fast/hwc-disabled" ] || { echo FAST_SAGE_NATIVE_NEEDS_HWC;exit 105; }
+ for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident;do
+  [ -f "$nat/$f" ] && [ ! -L "$nat/$f" ] && [ "$(sha256sum "$nat/$f" | awk '{print $1}')" = "$(cat "$nat/$f.sha256" 2>/dev/null)" ] || { echo FAST_SAGE_NATIVE_HASH_MISMATCH file=$f;exit 105; }
+ done
+ sage_native=1
+fi
+if [ "$sage" = 1 ];then
+ if [ "$sage_native" = 1 ];then echo 1440x1920;else echo 720x960;fi > "$root/data/local/tmp/kobo-display-size"
+ chmod 0444 "$root/data/local/tmp/kobo-display-size"
+ echo "FAST_SAGE_DISPLAY size=$(cat "$root/data/local/tmp/kobo-display-size") native=$sage_native"
+fi
+nat_bind(){ # file target
+ [ -f "$2" ] && [ ! -L "$2" ] || { echo "RESIDENT_TARGET_MISSING target=$2";exit 105; }
+ mount --bind "$nat/$1" "$2";res_bound="$2 $res_bound"
+}
 res_sha_ok run-native-weread-resident.sh || { echo RESIDENT_INNER_HASH_MISMATCH;exit 105; }
 mount --bind "$res/run-native-weread-resident.sh" "$inner"
 inner_bound=1
@@ -492,7 +515,12 @@ echo RESIDENT_INNER_SCRIPT_BOUND no_xint=1 readiness_polls=1
 res_bind "$probe" "$root/lab/install-framework-probe.dex"
 res_bind KoboProbe-resident.apk "$root/system/app/KoboProbe/KoboProbe.apk"
 res_bind host-default-network-resident "$root/lab/host-default-network"
-res_bind touch-forward-resident "$root/lab/native-resolution/touch-forward"
+if [ "$sage_native" = 1 ];then
+ nat_bind touch-forward-resident "$root/lab/native-resolution/touch-forward"
+ nat_bind virtual-fb-probe.so "$root/lab/native-resolution/virtual-fb-probe.so"
+else
+ res_bind touch-forward-resident "$root/lab/native-resolution/touch-forward"
+fi
 # Scan the optional IME as a system APK only during enabled sessions.
 ime_dir=$root/system/app/PinyinIME
 rm -f "$ime_dir/PinyinIME.apk" "$ime_dir/lib/arm/libjni_pinyinime.so"
@@ -530,6 +558,10 @@ if [ -f "$fast/lcd-density" ];then
   for f in property-server-density.so native-check-density.dex;do
    [ "$(sha256sum "$fast/$f" | awk '{print $1}')" = "$(cat "$fast/$f.sha256")" ] || { echo FAST_DENSITY_HASH_MISMATCH file=$f;exit 105; }
   done
+  if [ "$sage_native" = 1 ];then
+   dpi=$((dpi*2))
+   [ "$dpi" -le 480 ] || { echo "FAST_SAGE_NATIVE_DENSITY_TOO_HIGH dpi=$dpi";exit 105; }
+  fi
   echo "$dpi" > "$root/data/local/tmp/kobo-lcd-density"
   chmod 0444 "$root/data/local/tmp/kobo-lcd-density"
   mount --bind "$fast/property-server-density.so" "$propsrv"
@@ -539,6 +571,8 @@ if [ -f "$fast/lcd-density" ];then
   echo "FAST_LCD_DENSITY dpi=$dpi"
  else echo FAST_LCD_DENSITY_INVALID;fi
 fi
+# The native set needs the density variant: the image's display check asserts 320.
+[ "$sage_native" != 1 ] || [ "$natcheck_bound" = 1 ] || { echo FAST_SAGE_NATIVE_NEEDS_DENSITY;exit 105; }
 
 # Codex's display shim rebuilt to export only ioctl (the original also exports
 # a slower memcpy that SurfaceFlinger ends up using). Same geometry and code.
@@ -551,11 +585,12 @@ if [ ! -e "$fast/hwc-disabled" ];then
   [ "$(sha256sum "$fast/$f" | awk '{print $1}')" = "$(cat "$fast/$f.sha256")" ] || { echo FAST_HWC_HASH_MISMATCH file=$f;exit 105; }
  done
  for f in $(ls "$hwdir");do cmp -s "$hwdir/$f" "$fast/hwc-lib/$f" || { echo FAST_HWC_LIB_COPY_MISMATCH file=$f;exit 105; };done
- mount --bind "$fast/libkobo_fb-hwc.so" "$fblib"
+ hsrc=$fast;[ "$sage_native" != 1 ] || hsrc=$nat
+ mount --bind "$hsrc/libkobo_fb-hwc.so" "$fblib"
  fblib_bound=1
- mount --bind "$fast/hwc-lib" "$hwdir"
+ mount --bind "$hsrc/hwc-lib" "$hwdir"
  hwdir_bound=1
- echo FAST_HWC_BOUND
+ echo "FAST_HWC_BOUND native=$sage_native"
 elif [ ! -e "$fast/fbslim-disabled" ];then
  [ "$(sha256sum "$fast/libkobo_fb-slim.so" | awk '{print $1}')" = 4a18b21a7c57817d43b251336d48c98cde5eeb3b7ec5c23548bb0188ae1bc18f ] || { echo FAST_FBLIB_HASH_MISMATCH;exit 105; }
  mount --bind "$fast/libkobo_fb-slim.so" "$fblib"
@@ -564,8 +599,12 @@ elif [ ! -e "$fast/fbslim-disabled" ];then
 fi
 
 # Display bridge: mmap reads, NEON luma, changed-rectangle partial updates.
-res_sha_ok live-display-resident || { echo RESIDENT_BRIDGE_HASH_MISMATCH;exit 105; }
-mount --bind "$res/live-display-resident" "$bridge"
+if [ "$sage_native" = 1 ];then
+ mount --bind "$nat/live-display-resident" "$bridge"
+else
+ res_sha_ok live-display-resident || { echo RESIDENT_BRIDGE_HASH_MISMATCH;exit 105; }
+ mount --bind "$res/live-display-resident" "$bridge"
+fi
 bridge_bound=1
 echo RESIDENT_DISPLAY_BRIDGE_BOUND
 

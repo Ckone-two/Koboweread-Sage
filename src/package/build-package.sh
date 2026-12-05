@@ -85,8 +85,9 @@ for f in launch-resident.sh resident-ctl.sh run-resident-session.sh run-native-w
 # 960 rows at 720*4 bytes, instead of the Libra 2's 1264x1680 (5056 x 3360).
 if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  printf 'sage-4.9.56-720x960\n' > "$h/device-profile"
- perl -pi -e 's/bs=5056 count=3360/bs=2880 count=1920/; s/bs=5056 seek=3360/bs=2880 seek=1920/; s/pixel_buffer_bytes=16988160/pixel_buffer_bytes=5529600/' "$R/run-native-weread-resident.sh"
- [ "$(grep -c 'bs=2880 ' "$R/run-native-weread-resident.sh")" = 2 ] && ! grep -qE 'bs=5056|16988160' "$R/run-native-weread-resident.sh" || { echo PACKAGE_SAGE_FB_SIZE_FAILED >&2;exit 5; }
+ # Sized at session start: 720x960, or 1440x1920 with the native set (M5 3).
+ perl -0 "$top/src/sage-tools/run-native-fb-size.pl" < "$R/run-native-weread-resident.sh" > "$w/run-native-sage.sh" || { echo PACKAGE_SAGE_FB_SIZE_FAILED >&2;exit 5; }
+ cp "$w/run-native-sage.sh" "$R/run-native-weread-resident.sh"
 fi
 F=$h/fast-$tag
 cp "$w/fast/animation-scales.dex" "$w/fast/audit-runtime-fds" "$w/fast/libkobo_fb-hwc.so" "$w/fast/loop-cache" "$F/"
@@ -133,6 +134,33 @@ if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  # Default density on the Sage: 224 (514x685 dp; WeRead size 18 reads like a Kindle Oasis 3,
  # user's choice 2026-12-05). Delete fast-v197/lcd-density for the image's fixed 320.
  echo 224 > "$F/lcd-density"
+ # M5 3: the native 1440x1920 set (fast-v197/sage-native, used when fast-v197/sage-native-enabled
+ # exists; density = lcd-density x 2). Same sources and flags as src/BUILD.sh,
+ # src/resident-v197/build.sh and libra2-prototype/build-native.sh, plus -DKOBO_SAGE_NATIVE.
+ zig=$top/tools/ziglang/zig;inc=$KOBO_TOOLS/ziglang/lib/libc/include;sysroot=$KOBO_TOOLS/sysroot;fbink=$KOBO_TOOLS/fbink
+ o=$top/upstream/codex-kobo-android;N=$F/sage-native;nf="-DKOBO_TARGET_LIBRA2 -DKOBO_TARGET_SAGE -DKOBO_SAGE_NATIVE"
+ bionic_inc="-isystem $inc/arm-linux-musl -isystem $inc/generic-musl -isystem $inc/arm-linux-any -isystem $inc/any-linux-any"
+ mkdir -p "$N/hwc-lib"
+ (cd "$top/src/fbshim" && "$zig" cc $nf -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector \
+  -isystem "$inc/arm-linux-any" -isystem "$inc/any-linux-any" kobo-virtual-fb.c "$sysroot/system/lib/libc.so" \
+  -Wl,--version-script=fb.exports -o "$N/libkobo_fb-hwc.so")
+ (cd "$top/src/hwc" && "$zig" cc $nf -target arm-linux-gnueabi -mcpu=cortex_a9 -mfloat-abi=softfp -O2 -Wall -Wextra \
+  -shared -fPIC -nostdlib -fno-stack-protector -fno-unwind-tables -fno-asynchronous-unwind-tables -fvisibility=hidden \
+  -I"$KOBO_TOOLS/aosp/include" -Iinclude-shim $bionic_inc hwcomposer.c "$sysroot/system/lib/libc.so" "$sysroot/system/lib/libhardware.so" \
+  -Wl,-soname,hwcomposer.default.so -o "$N/hwc-lib/hwcomposer.default.so")
+ for f in audio.primary.goldfish.so audio_policy.default.so gralloc.default.so;do cp "$F/hwc-lib/$f" "$N/hwc-lib/";done
+ "$zig" cc $nf -target arm-linux-gnueabi -mcpu=cortex_a9 -O2 -shared -fPIC -nostdlib -fno-stack-protector \
+  -isystem "$inc/arm-linux-any" -isystem "$inc/any-linux-any" "$o/framework-prototype/virtual-fb-probe.c" "$G/system/lib/libc.so" -o "$N/virtual-fb-probe.so"
+ "$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra $nf \
+  -I"$o/display-bridge-prototype" "$top/src/resident-$tag/native/touch-forward.c" -o "$N/touch-forward-resident"
+ "$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 $nf -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW -DFBINK_WITH_BITMAP \
+  -I"$o/display-bridge-prototype" -I"$fbink" -I"$fbink/i2c-tools/include" "$top/src/resident-$tag/native/live-display-fast.c" "$fbink/fbink.c" "$fbink/cutef8/dfa.c" \
+  "$fbink/cutef8/utf8.c" "$fbink/qimagescale/qimagescale.c" "$fbink/i2c-tools/lib/smbus.c" -lm -o "$N/live-display-resident"
+ # Built after the path rewrite above: rewrite these too (same length, byte for byte).
+ find "$N" -type f | while read -r f;do perl -0777 -pi -e "s#\Q$lab\E#$new#g" "$f";done
+ ! grep -rl 'kobo-android-lab' "$N" || { echo PACKAGE_PATH_LEFT >&2;exit 5; }
+ for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident;do sha256 "$N/$f" > "$N/$f.sha256";done
+ strings "$N/live-display-resident" | grep -q 'source=%dx%d' && ! cmp -s "$N/live-display-resident" "$R/live-display-resident" || { echo PACKAGE_SAGE_NATIVE_FAILED >&2;exit 5; }
 fi
 
 # 4. Android image tree from the recipe.
