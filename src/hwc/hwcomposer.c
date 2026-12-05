@@ -130,13 +130,22 @@ static void wait_fence(int *fd)
 	}
 }
 
-/* Exact size gralloc.default gives a W x H 32-bit buffer (stride == W). */
+/* A W x H 32-bit buffer with stride == W, as gralloc.default allocates it:
+ * at least one frame, and at most that frame plus 4 bytes rounded up to a page.
+ * Both sizes occur: an app buffer, and SurfaceFlinger's GLES target (with one
+ * framebuffer buffer gralloc falls back to an ordinary buffer of
+ * line_length * yres, page-rounded). When W*H*4 is a multiple of 4096 (Kobo
+ * Sage 720x960, also 1440x1920) the two differ by a page; the old test
+ * (exactly the +4 size) then refused every GLES frame (2026-12-05: the reader
+ * and its dialog were drawn, the screen kept the last single-layer frame).
+ * Any stride > W adds at least H*4*(stride-W) bytes, more than a page, so is
+ * still refused. */
 static int full_screen_buffer(buffer_handle_t handle)
 {
 	const struct kobo_private_handle *h = (const void *)handle;
-	unsigned expect = ((FRAME_BYTES + 4) + 4095u) & ~4095u;
+	unsigned most = ((FRAME_BYTES + 4) + 4095u) & ~4095u;
 	return h && h->magic == GRALLOC_MAGIC && !(h->flags & PRIV_FLAGS_FRAMEBUFFER) &&
-	       (unsigned)h->size == expect;
+	       h->size >= 0 && (unsigned)h->size >= FRAME_BYTES && (unsigned)h->size <= most;
 }
 
 static int overlay_candidate(const hwc_layer_1_t *l)
@@ -240,7 +249,14 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
 				else
 					ctx->gles++;
 			} else {
-				ctx->skipped++;
+				/* Say why, for the first few: a refused buffer never reaches the screen. */
+				const struct kobo_private_handle *h = (const void *)source->handle;
+				if (++ctx->skipped <= 3) {
+					char line[200];
+					snprintf(line, sizeof(line), "KOBO_HWC_SKIPPED type=%d magic=%#x hflags=%#x size=%d frame_bytes=%u\n",
+					         source->compositionType, h->magic, h->flags, h->size, FRAME_BYTES);
+					say(line);
+				}
 			}
 		}
 		for (size_t i = 0; i < c->numHwLayers; i++) {
