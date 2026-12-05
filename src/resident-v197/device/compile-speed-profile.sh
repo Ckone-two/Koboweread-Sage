@@ -28,6 +28,29 @@ echo "FAST_COMPILE_IMAGE ${image##*/}"
 pkg=com.tencent.weread.eink
 out=/lab/fast/weread-speed-profile.odex
 filter=${KOBO_COMPILE_FILTER:-speed-profile}
+# Kobo Sage (Koboweread-Sage): 340 MB of memory; interpret-only by default (verified
+# classes, dex kept in the odex, about 20 s with four CPUs), and all four CPUs online
+# for the compile (put back in cleanup).
+sage=0;case "$(cat "$base/device-profile" 2>/dev/null)" in sage-*) sage=1;filter=${KOBO_COMPILE_FILTER:-interpret-only};;esac
+# Kobo Sage (Koboweread-Sage): the firmware keeps cpu1-3 offline (hotplug, autohotplug off).
+# All four are brought online for the session or the compile and put back as they were.
+cpu_prev=
+cpu_up(){
+ for d in /sys/devices/system/cpu/cpu[1-9]*;do
+  [ -w "$d/online" ] || continue
+  cpu_prev="$cpu_prev ${d##*/cpu}:$(cat "$d/online")";echo 1 > "$d/online" 2>/dev/null || :
+ done
+ echo "FAST_CPU_ONLINE=$(cat /sys/devices/system/cpu/online) previous=${cpu_prev# }"
+}
+cpu_restore(){
+ [ -n "$cpu_prev" ] || return 0
+ for e in $cpu_prev;do
+  i=${e%:*};v=${e#*:};j=0
+  until [ "$(cat /sys/devices/system/cpu/cpu$i/online)" = "$v" ] || [ "$j" -ge 3 ];do echo "$v" > /sys/devices/system/cpu/cpu$i/online 2>/dev/null || sleep 1;j=$((j+1));done
+  [ "$(cat /sys/devices/system/cpu/cpu$i/online)" = "$v" ] || echo "FAST_CPU_RESTORE_FAILED cpu=$i"
+ done
+ cpu_prev=;echo "FAST_CPU_RESTORED online=$(cat /sys/devices/system/cpu/online)"
+}
 # speed: dex2oat outgrows this device's memory without a swap file, as Android
 # itself gives it for large apps on low-memory devices (--swap-fd).
 swap=
@@ -76,6 +99,7 @@ cleanup(){
   if umount "$r" || { sleep 1;umount "$r"; };then rm -f "$dirty";else code=5;fi
   [ -z "$loopdev" ] || losetup -d "$loopdev" 2>/dev/null || :
  fi
+ cpu_restore
  echo FAST_COMPILE_EXIT=$code
  exit "$code"
 }
@@ -123,6 +147,7 @@ mount -t proc -o ro proc "$r/proc";proc=1
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/storage/emulated/legacy
 export BOOTCLASSPATH=/system/framework/core-oj.jar:/system/framework/core-libart.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/ims-common.jar:/system/framework/apache-xml.jar:/system/framework/org.apache.http.legacy.boot.jar
 start=$(cut -d' ' -f1 /proc/uptime)
+[ "$sage" = 0 ] || [ -e "$base/fast-v197/cpu-disabled" ] || cpu_up
 KOBO_VM_SHIM=1 nice -n 10 /bin/sh -c 'echo 800 > /proc/$$/oom_score_adj; exec "$@"' sh "$r/lab/legacy-exec" "$r" /system/bin/dex2oat --dex-file=$apk --oat-file=$out.new --oat-location=/$appdir/oat/arm/base.odex --instruction-set=arm --instruction-set-variant=cortex-a9 --compiler-filter=$filter $swap $profarg --compile-pic --runtime-arg -Xms16m --runtime-arg -Xmx96m --runtime-arg -Xnorelocate -j1 > "$r/lab/fast/compile.log" 2>&1 &
 pid=$!
 (

@@ -16,6 +16,30 @@ base=/mnt/onboard/.adds/kobo-android-lab
 fast=$base/fast-v197
 res=$base/resident-v197
 root=/tmp/kobo-android-runtime
+# Kobo Sage (Koboweread-Sage, device-profile sage-*): loop direct I/O, built-in zram
+# (lz4, 96 MB) and all four CPUs are on by default, each with its own off switch
+# (fast-v197/loop-dio-disabled, zram-disabled, cpu-disabled); 2026-12-04 bench:
+# reader +66 s -> +5 s, refault 2.8 M -> 24 k. Libra profiles are unchanged.
+sage=0;case "$(cat "$base/device-profile" 2>/dev/null)" in sage-*) sage=1;;esac
+# Kobo Sage (Koboweread-Sage): the firmware keeps cpu1-3 offline (hotplug, autohotplug off).
+# All four are brought online for the session or the compile and put back as they were.
+cpu_prev=
+cpu_up(){
+ for d in /sys/devices/system/cpu/cpu[1-9]*;do
+  [ -w "$d/online" ] || continue
+  cpu_prev="$cpu_prev ${d##*/cpu}:$(cat "$d/online")";echo 1 > "$d/online" 2>/dev/null || :
+ done
+ echo "FAST_CPU_ONLINE=$(cat /sys/devices/system/cpu/online) previous=${cpu_prev# }"
+}
+cpu_restore(){
+ [ -n "$cpu_prev" ] || return 0
+ for e in $cpu_prev;do
+  i=${e%:*};v=${e#*:};j=0
+  until [ "$(cat /sys/devices/system/cpu/cpu$i/online)" = "$v" ] || [ "$j" -ge 3 ];do echo "$v" > /sys/devices/system/cpu/cpu$i/online 2>/dev/null || sleep 1;j=$((j+1));done
+  [ "$(cat /sys/devices/system/cpu/cpu$i/online)" = "$v" ] || echo "FAST_CPU_RESTORE_FAILED cpu=$i"
+ done
+ cpu_prev=;echo "FAST_CPU_RESTORED online=$(cat /sys/devices/system/cpu/online)"
+}
 # WeRead 1.8.8 launcher, kept apart from the 1.9.8 one (resident/, fast/,
 # graphics-v198.img): its own image graphics-v197.img, framework probe (that
 # APK's digest, downgrade allowed), files under resident-v197/ and fast-v197/,
@@ -72,6 +96,7 @@ cleanup() {
  if [ "${zram_builtin:-0}" = 1 ];then echo 1 > /sys/block/zram0/reset 2>/dev/null && echo FAST_ZRAM_BUILTIN_RESET || { echo FAST_ZRAM_BUILTIN_RESET_FAILED;code=106; };rm -f "$zram_node";fi
  if [ "$pc_loaded" = 1 ];then rm -f "$pc_node";rmmod kobo_pagecache && echo FAST_PAGECACHE_MODULE_UNLOADED || { echo FAST_PAGECACHE_MODULE_UNLOAD_FAILED;code=106; };fi
  if [ -n "$old_gov" ];then echo "$old_gov" > "$gov" 2>/dev/null && echo "FAST_GOVERNOR_RESTORED=$old_gov" || echo FAST_GOVERNOR_RESTORE_FAILED;fi
+ cpu_restore
  if [ "$native_selected" = 1 ];then
   if mv "$root/system/app/webview/lib/arm/libwebviewchromium.so" "$root/lab/libwebviewchromium-software-surface.so";then
    echo ORIGINAL_APK_WEBVIEW_NATIVE_LOADING_RESTORED
@@ -168,10 +193,12 @@ df -Pk "$root" | awk 'NR==2 {print $4}' > "$res/image-free-kb" 2>/dev/null || :
 loopdev=$(awk -v root="$root" '$2==root {print $1}' /proc/mounts)
 # Kobo Sage (Koboweread-Sage): direct I/O on the image's loop device, so image pages are
 # cached once (in the ext4 inside) instead of also in vfat's cache of the image
-# file. Off unless fast-v197/loop-dio-enabled exists; the loop device goes with the image.
-if [ -e "$fast/loop-dio-enabled" ] && [ -n "$loopdev" ];then
+# file. On by default on the Sage (off with fast-v197/loop-dio-disabled); elsewhere only
+# with fast-v197/loop-dio-enabled. The loop device goes with the image.
+dio_on=0
+if { [ -e "$fast/loop-dio-enabled" ] || { [ "$sage" = 1 ] && [ ! -e "$fast/loop-dio-disabled" ]; }; } && [ -n "$loopdev" ];then
  if [ -f "$fast/loop-dio" ] && [ "$(sha256sum "$fast/loop-dio" | awk '{print $1}')" = "$(cat "$fast/loop-dio.sha256" 2>/dev/null)" ] && "$fast/loop-dio" "$loopdev" 1;then
-  echo "FAST_LOOP_DIO_ON dev=$loopdev dio=$(cat "/sys/block/${loopdev##*/}/loop/dio" 2>/dev/null)"
+  dio_on=1;echo "FAST_LOOP_DIO_ON dev=$loopdev dio=$(cat "/sys/block/${loopdev##*/}/loop/dio" 2>/dev/null)"
  else echo FAST_LOOP_DIO_FAILED;fi
 fi
 # Test hooks left in the image by a session that ended (or froze) before the
@@ -288,10 +315,10 @@ if [ ! -e "$fast/zram-disabled" ] && [ ! -e /sys/block/zram0 ];then
   else echo FAST_ZRAM_SETUP_FAILED;fi
  else echo FAST_ZRAM_MODULE_LOAD_FAILED;fi
 # Kobo Sage (Koboweread-Sage): zram is built into the kernel (zram0 exists, no modules).
-# Used only with fast-v197/zram-builtin-mb (16-256, MB of uncompressed capacity),
+# 96 MB of uncompressed capacity by default on the Sage, or fast-v197/zram-builtin-mb (16-256);
 # lz4, swappiness 100 while on; swapoff, reset and swappiness restored in cleanup.
-elif [ ! -e "$fast/zram-disabled" ] && [ -f "$fast/zram-builtin-mb" ] && [ -e /sys/block/zram0 ] && [ "$(cat /sys/block/zram0/disksize)" = 0 ] && ! grep -q zram /proc/swaps;then
- read -r zmb < "$fast/zram-builtin-mb" || zmb=
+elif [ ! -e "$fast/zram-disabled" ] && { [ "$sage" = 1 ] || [ -f "$fast/zram-builtin-mb" ]; } && [ -e /sys/block/zram0 ] && [ "$(cat /sys/block/zram0/disksize)" = 0 ] && ! grep -q zram /proc/swaps;then
+ zmb=96;[ ! -f "$fast/zram-builtin-mb" ] || read -r zmb < "$fast/zram-builtin-mb" || zmb=
  case "$zmb" in ''|*[!0-9]*) zmb=0;;esac
  if [ "$zmb" -ge 16 ] && [ "$zmb" -le 256 ] && [ "$(sha256sum "$fast/kobo-mkswap" | awk '{print $1}')" = "$(cat "$fast/kobo-mkswap.sha256")" ];then
   zram_builtin=1;zd=$(cat /sys/block/zram0/dev);rm -f "$zram_node";mknod "$zram_node" b "${zd%:*}" "${zd#*:}"
@@ -353,9 +380,11 @@ if [ "${KOBO_FAST_GOVERNOR:-1}" = 1 ] && [ -w "$gov" ];then
  echo performance > "$gov"
  echo "FAST_GOVERNOR=$(cat "$gov") previous=$old_gov"
 fi
+[ "$sage" = 0 ] || [ -e "$fast/cpu-disabled" ] || cpu_up
 # Drop graphics.img's vfat-side page cache every 3 s: the image on loop otherwise
 # caches each page twice. kobo_pagecache only drops clean, unmapped pages.
-if [ "${KOBO_FAST_DROP_LOOP_CACHE:-1}" = 1 ] && [ ! -e "$fast/pagecache-disabled" ] && ! grep -q '^kobo_pagecache ' /proc/modules;then
+# Not needed with loop direct I/O (the Sage default): the vfat side caches nothing then.
+if [ "$dio_on" = 0 ] && [ "${KOBO_FAST_DROP_LOOP_CACHE:-1}" = 1 ] && [ ! -e "$fast/pagecache-disabled" ] && ! grep -q '^kobo_pagecache ' /proc/modules;then
  kmod_ok kobo_pagecache || { echo FAST_PAGECACHE_HASH_MISMATCH;exit 105; }
  insmod "$kmods/kobo_pagecache.ko";pc_loaded=1
  pc_dev=$(cat /sys/class/misc/kobo_pagecache/dev)
