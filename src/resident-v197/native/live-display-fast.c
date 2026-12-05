@@ -274,20 +274,26 @@ static int submit_page_wipe(int fb,const unsigned char *gray,unsigned char *scra
  }
  return 0;
 }
+#ifdef KOBO_TARGET_SAGE
+/* Sage bring-up: say which early return was taken (the bridge exits before its first line otherwise). */
+#define EARLY_EXIT(code) do{fprintf(stderr,"LIVE_DISPLAY_EARLY_EXIT code=%d line=%d errno=%d\n",code,__LINE__,errno);return code;}while(0)
+#else
+#define EARLY_EXIT(code) return code
+#endif
 int main(int argc,char **argv){
- if((argc!=2 && argc!=3) || geteuid()!=0)return 2;
+ if((argc!=2 && argc!=3) || geteuid()!=0)EARLY_EXIT(2);
  const char *profile=argc==3?argv[2]:"reagl-text";
- if(strcmp(profile,"classic") && strcmp(profile,"reagl") && strcmp(profile,"reagl-text"))return 2;
+ if(strcmp(profile,"classic") && strcmp(profile,"reagl") && strcmp(profile,"reagl-text"))EARLY_EXIT(2);
  int text_emphasis=!strcmp(profile,"reagl-text"),request_reagl=strcmp(profile,"classic")!=0;
  unsigned char lut[256];display_lut(lut,text_emphasis);
- char *end;long seconds=strtol(argv[1],&end,10);if(*end || seconds<5 || seconds>43260)return 2; /* resident launcher: 12 h foreground */
- if(close_inherited_fds()<0)return 3;
+ char *end;long seconds=strtol(argv[1],&end,10);if(*end || seconds<5 || seconds>43260)EARLY_EXIT(2); /* resident launcher: 12 h foreground */
+ if(close_inherited_fds()<0)EARLY_EXIT(3);
  setvbuf(stdout,NULL,_IOLBF,0);
  int frame=open_regular("/tmp/kobo-android-runtime/dev/graphics/fb0",PIXELS*8);
  int state_fd=open_regular("/tmp/kobo-android-runtime/lab/virtual-fb.state",24);
- if(frame<0 || state_fd<0)return 4;
+ if(frame<0 || state_fd<0)EARLY_EXIT(4);
  int independent=access(HANDOFF_LEASE,F_OK)==0;
- if(independent&&!reading_valid())return 5;
+ if(independent&&!reading_valid())EARLY_EXIT(5);
  struct reader readers[2]={{0}};
  /* KOReader may still be redrawing right after it was resumed; wait up to 5 s
   * for both processes to be idle instead of giving up at once. */
@@ -297,10 +303,10 @@ int main(int argc,char **argv){
    memset(readers,0,sizeof readers);found=find_readers(readers,'S');
    if(found<0){struct timespec delay={0,100000000};nanosleep(&delay,NULL);}
   }
-  if(found<0)return 5;
+  if(found<0)EARLY_EXIT(5);
  }
  const unsigned char *frames_map=mmap(NULL,(size_t)PIXELS*8,PROT_READ,MAP_SHARED,frame,0);
- if(frames_map==MAP_FAILED)return 6;
+ if(frames_map==MAP_FAILED)EARLY_EXIT(6);
  const unsigned char *rgba=0;
  /* gray: this frame; previous: the last painted frame. Once the changed
   * rectangle is known, previous is free until the frame is painted, so it
@@ -319,9 +325,9 @@ int main(int argc,char **argv){
 #else
  unsigned char *scaled=malloc(PHYSICAL_PIXELS);
 #endif
- if(!gray || !previous || !scaled)return 6;
+ if(!gray || !previous || !scaled)EARLY_EXIT(6);
  FBInkConfig cfg={0};cfg.is_quiet=true;cfg.ignore_alpha=true;cfg.halign=CENTER;cfg.valign=CENTER;
- int fb=fbink_open();if(fb<0)return 7;
+ int fb=fbink_open();if(fb<0)EARLY_EXIT(7);
 #ifdef KOBO_TARGET_SAGE
  /* sunxi: FBInk follows the kx122 by default (SunxiForceRota=-1). Android is
   * rotated by touch-forward instead (rotate-follow.h), so FBInk must keep one
@@ -329,9 +335,9 @@ int main(int argc,char **argv){
   * An explicit FBINK_FORCE_ROTA in the environment wins (for device tests). */
  setenv("FBINK_FORCE_ROTA","0",0);
 #endif
- if(fbink_init(fb,&cfg)<0)return 8;
+ if(fbink_init(fb,&cfg)<0)EARLY_EXIT(8);
  FBInkState physical={0};fbink_get_state(&cfg,&physical);
- if(physical.screen_width!=WIDTH*SCALE || physical.screen_height!=HEIGHT*SCALE){fprintf(stderr,"Unsupported orientation %ux%u\n",physical.screen_width,physical.screen_height);return 9;}
+ if(physical.screen_width!=WIDTH*SCALE || physical.screen_height!=HEIGHT*SCALE){fprintf(stderr,"Unsupported orientation %ux%u\n",physical.screen_width,physical.screen_height);EARLY_EXIT(9);}
  int use_reagl=request_reagl && (physical.device_id==DEVICE_KOBO_FORMA || physical.device_id==DEVICE_KOBO_FORMA_32GB || physical.device_id==DEVICE_KOBO_LIBRA_2
 #ifdef KOBO_TARGET_SAGE
   || physical.device_id==DEVICE_KOBO_SAGE
