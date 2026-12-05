@@ -200,12 +200,30 @@ int main(int argc,char **argv){
  slot=selected.value;
  for(int i=0;i<10;i++){coords[i][0]=slot_x[i+1];coords[i][1]=slot_y[i+1];if(tracking[i+1]>=0)active_slots|=1u<<i;}
 #ifdef KOBO_TARGET_SAGE
- /* Kobo Sage: the Elan panel also reports the stylus (hovering too, through
-  * ABS_MT_DISTANCE) as a slot with ABS_MT_TOOL_TYPE=MT_TOOL_PEN. Only fingers
-  * are forwarded for now: pen slots never count as contact. */
- unsigned pen_slots=0,pen_frames=0;int tool[11]={ABS_MT_TOOL_TYPE};
+ /* Kobo Sage: the Elan panel also reports the stylus as a slot (slot 0, the
+  * first finger's) with ABS_MT_TOOL_TYPE=MT_TOOL_PEN: hovering with pressure
+  * 0 and ABS_MT_DISTANCE 15, touching with a pressure. Without CONFIG_ANDROID_NTX
+  * a hovering pen keeps the slot active. The panel at times reports a finger
+  * as a pen (M5 2, 2026-12-05): those taps were lost while every pen slot was
+  * dropped. resident-v197/pen-mode (Koboweread-Sage) chooses:
+  *   contact (default, as KOReader on the Sage): a pen with pressure is a finger,
+  *           a hovering pen is dropped;
+  *   all:    every pen slot is a finger, hovering too (a Sage with no stylus);
+  *   ignore: every pen slot is dropped (the M4 behaviour).
+  * The first frames of each pen episode are logged (HOST_PEN_FRAME). */
+ unsigned pen_slots=0,pen_frames=0,pen_pressed=0,pen_lines=0,pen_episodes=0,pen_episode_frames=0,pen_episode_pressed=0;
+ int pen_mode=1;
+ int tool[11]={ABS_MT_TOOL_TYPE},pressure[11]={ABS_MT_PRESSURE},distance[11]={ABS_MT_DISTANCE};
  if(ioctl(fd,EVIOCGMTSLOTS(sizeof(tool)),tool)>=0)
   for(int i=0;i<10;i++)if(tool[i+1]==MT_TOOL_PEN)pen_slots|=1u<<i;
+ if(ioctl(fd,EVIOCGMTSLOTS(sizeof(pressure)),pressure)<0)for(int i=1;i<11;i++)pressure[i]=0;
+ if(ioctl(fd,EVIOCGMTSLOTS(sizeof(distance)),distance)<0)for(int i=1;i<11;i++)distance[i]=-1;
+ for(int i=0;i<10;i++)if(pressure[i+1]>0)pen_pressed|=1u<<i;
+ {
+  FILE *mode_file=fopen("/mnt/onboard/.adds/kobo-android-lab/resident-v197/pen-mode","r");
+  char mode[16]={0};
+  if(mode_file){if(fgets(mode,sizeof(mode),mode_file)){mode[strcspn(mode," \r\n")]=0;if(!strcmp(mode,"ignore"))pen_mode=0;else if(!strcmp(mode,"all"))pen_mode=2;}fclose(mode_file);}
+ }
 #endif
  if(active_slots){blocked=1;initial_contact=1;}
 #endif
@@ -267,7 +285,7 @@ int main(int argc,char **argv){
  if(resident)printf("HOST_EDGE_LIGHT_READY brightness=%s warmth=%s\n",edge.path[0]?edge.path[0]:"off",edge.path[1]?edge.path[1]:"off");
 #ifdef KOBO_TARGET_LIBRA2
 #ifdef KOBO_TARGET_SAGE
- puts("HOST_TOUCH_FORWARD_READY protocol=elan-type-b single-finger=1 axis-transform=sage-swap-mirror-x-scale-clamp pen=ignored");
+ printf("HOST_TOUCH_FORWARD_READY protocol=elan-type-b single-finger=1 axis-transform=sage-swap-mirror-x-scale-clamp pen=%s\n",pen_mode==0?"ignore":pen_mode==1?"contact":"all");
 #else
  printf("HOST_TOUCH_FORWARD_READY protocol=elan-type-b single-finger=1 axis-transform=swap-profile-scale-clamp%s\n",touch_mirror_y?"-mirror-y":"");
 #endif
@@ -438,6 +456,8 @@ int main(int argc,char **argv){
     else if(ev->code==ABS_MT_POSITION_Y){coords[slot][1]=ev->value;}
 #ifdef KOBO_TARGET_SAGE
     else if(ev->code==ABS_MT_TOOL_TYPE){if(ev->value==MT_TOOL_PEN)pen_slots|=1u<<slot;else pen_slots&=~(1u<<slot);}
+    else if(ev->code==ABS_MT_PRESSURE){pressure[slot+1]=ev->value;if(ev->value>0)pen_pressed|=1u<<slot;else pen_pressed&=~(1u<<slot);}
+    else if(ev->code==ABS_MT_DISTANCE){distance[slot+1]=ev->value;}
 #endif
 #else
     if(ev->code==ABS_MT_SLOT){blocked=1;}
@@ -455,8 +475,18 @@ int main(int argc,char **argv){
 #ifdef KOBO_TARGET_LIBRA2
 #ifdef KOBO_TARGET_SAGE
     pen_slots&=active_slots;
-    if(pen_slots && !pen_frames++)puts("HOST_PEN_IGNORED first=1");
-    {unsigned fingers=active_slots&~pen_slots;
+    {unsigned dropped=pen_mode==0?pen_slots:pen_mode==1?(pen_slots&~pen_pressed):0;
+     if(pen_slots){
+      int p;for(p=0;p<10 && !(pen_slots&(1u<<p));p++);
+      if(!pen_episode_frames)pen_episodes++;
+      pen_frames++;pen_episode_frames++;if(pen_slots&pen_pressed)pen_episode_pressed++;
+      if(pen_episode_frames<=6 && pen_lines<200){pen_lines++;
+       printf("HOST_PEN_FRAME episode=%u frame=%u slot=%d pressure=%d distance=%d x=%d y=%d forwarded=%d mode=%d\n",pen_episodes,pen_episode_frames,p,pressure[p+1],distance[p+1],coords[p][0],coords[p][1],!(dropped&(1u<<p)),pen_mode);}
+     }else if(pen_episode_frames){
+      if(pen_lines<200){pen_lines++;printf("HOST_PEN_EPISODE_END episode=%u frames=%u pressed_frames=%u\n",pen_episodes,pen_episode_frames,pen_episode_pressed);}
+      pen_episode_frames=pen_episode_pressed=0;
+     }
+    unsigned fingers=active_slots&~dropped;
      mask=fingers;button=fingers!=0;
      if(fingers){for(current=0;current<10 && !(fingers&(1u<<current));current++);}}
 #else
@@ -516,5 +546,8 @@ cleanup:
  if(resident)printf("HOST_EDGE_LIGHT_CLOSED gestures=%u writes=%u replayed=%u\n",edge.gestures,edge.writes,edge.flushes);
  printf("HOST_FORMA_BUTTONS_CLOSED page_keys=%u refresh_requests=%u exit_requests=%u\n",page_keys,key_refreshes,key_exits);
  close(fd);close(sock);
+#ifdef KOBO_TARGET_SAGE
+ printf("HOST_PEN_CLOSED mode=%d episodes=%u frames=%u\n",pen_mode,pen_episodes,pen_frames);
+#endif
  printf("HOST_TOUCH_FORWARD_CLOSED gestures=%u events=%u result=%d raw_events=%u blocked_frames=%u multi_frames=%u initial_contact=%d skipped_events=%u rejected_events=%u exit_holds=%u\n",gestures,sequence,rc,raw_events,blocked_frames,multi_frames,initial_contact,skipped_events,rejected_events,exit_holds);return rc;
 }
