@@ -12,7 +12,9 @@ extern int __system_property_read(const struct prop_info *,char *,char *);
  */
 int __system_property_get(const char *name,char *value){
  const char *setting=0;uid_t uid=getuid();
- if(uid==1000||uid==10000||uid==10007){
+ /* uid 10000 (the launcher) gets this shim only for its smaller heap (kobo-small-heap,
+  * native set): it keeps its interpreter-only setup, so no JIT settings for it. */
+ if(uid==1000||uid==10007){
   if(!strcmp(name,"dalvik.vm.usejit"))setting="true";
   /* WeRead saves its JIT hot-method profile so a later offline speed-profile
    * compile can replace the interpret-only odex; other UIDs keep it off. */

@@ -159,7 +159,10 @@ if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  # Built after the path rewrite above: rewrite these too (same length, byte for byte).
  find "$N" -type f | while read -r f;do perl -0777 -pi -e "s#\Q$lab\E#$new#g" "$f";done
  ! grep -rl 'kobo-android-lab' "$N" || { echo PACKAGE_PATH_LEFT >&2;exit 5; }
- for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident;do sha256 "$N/$f" > "$N/$f.sha256";done
+ # The process broker that also gives the launcher the jit-config shim (smaller ART heap).
+ perl -0 "$top/src/sage-tools/process-broker-small-heap.pl" < "$o/installation-prototype/process-broker.c" > "$w/process-broker-small-heap.c" || { echo PACKAGE_SAGE_NATIVE_FAILED >&2;exit 5; }
+ "$zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra -I"$o/installation-prototype" "$w/process-broker-small-heap.c" -o "$N/install-process-broker"
+ for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident install-process-broker;do sha256 "$N/$f" > "$N/$f.sha256";done
  strings "$N/live-display-resident" | grep -q 'source=%dx%d' && ! cmp -s "$N/live-display-resident" "$R/live-display-resident" || { echo PACKAGE_SAGE_NATIVE_FAILED >&2;exit 5; }
 fi
 

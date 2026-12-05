@@ -418,8 +418,8 @@ fi
 # oom_score_adj. Everything here runs at 500 (launch-resident.sh), so under the native set's
 # pressure SurfaceFlinger, whose RSS holds every window buffer, could go before WeRead (no
 # log: SIGKILL) and the whole display died. Every 3 s, Android's system processes
-# (surfaceflinger, servicemanager, uid 1000: system_server) and the host bridge and touch
-# helpers are lowered to -800: apps (WeRead, launcher) stay at 500 and go first, while
+# (surfaceflinger, servicemanager, uid 1000: system_server, the WeReadInteractiveInput input
+# helper) and the host bridge and touch helpers are lowered to -800: apps (WeRead, launcher) stay at 500 and go first, while
 # KOReader, dropbear and Nickel (-1000) are still the last. Only ever lowered to -800,
 # never raised. Off with fast/sysprotect-disabled.
 if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
@@ -432,7 +432,10 @@ if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
     want=0
     if [ "$(readlink "$p/root" 2>/dev/null)" = "$root" ];then
      case "$c" in surfaceflinger|servicemanager) want=1;;
-      *) [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" = 1000 ] && want=1;;
+      *) [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" = 1000 ] && want=1
+       # The input helper (touch and page keys into Android, 22 MB at 500): without it
+       # the reader no longer takes input. Seen at 500 on the first run (2026-12-05).
+       case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *" WeReadInteractiveInput "*) want=1;; esac;;
      esac
     else
      case "$(readlink "$p/exe" 2>/dev/null)" in "$root"/lab/native-resolution/live-display|"$root"/lab/native-resolution/touch-forward|"$res"/live-display-resident|"$res"/touch-forward-resident|"$fast"/sage-native/live-display-resident|"$fast"/sage-native/touch-forward-resident) want=1;; esac
@@ -527,7 +530,7 @@ sage_native=0;nat=$fast/sage-native
 rm -f "$root/data/local/tmp/kobo-display-size" "$root/data/local/tmp/kobo-small-heap"
 if [ "$sage" = 1 ] && [ -e "$fast/sage-native-enabled" ];then
  [ ! -e "$fast/hwc-disabled" ] || { echo FAST_SAGE_NATIVE_NEEDS_HWC;exit 105; }
- for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident;do
+ for f in libkobo_fb-hwc.so hwc-lib/hwcomposer.default.so virtual-fb-probe.so touch-forward-resident live-display-resident install-process-broker;do
   [ -f "$nat/$f" ] && [ ! -L "$nat/$f" ] && [ "$(sha256sum "$nat/$f" | awk '{print $1}')" = "$(cat "$nat/$f.sha256" 2>/dev/null)" ] || { echo FAST_SAGE_NATIVE_HASH_MISMATCH file=$f;exit 105; }
  done
  sage_native=1
@@ -553,6 +556,7 @@ res_bind host-default-network-resident "$root/lab/host-default-network"
 if [ "$sage_native" = 1 ];then
  nat_bind touch-forward-resident "$root/lab/native-resolution/touch-forward"
  nat_bind virtual-fb-probe.so "$root/lab/native-resolution/virtual-fb-probe.so"
+ nat_bind install-process-broker "$root/lab/install-process-broker"
 else
  res_bind touch-forward-resident "$root/lab/native-resolution/touch-forward"
 fi
