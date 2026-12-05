@@ -156,6 +156,8 @@ cp "$top/src/installer/install.sh" "$pl/";cp "$h/fd-clean-exec" "$pl/"
 printf '%s\n' "$cert" > "$pl/launcher-cert"
 echo "$ver-$(date +%Y%m%d)-local" > "$pl/package-version"
 cp "$top/src/installer/plugin/main.lua" "$top/src/installer/plugin/_meta.lua" "$k/";cp "$top/src/installer/README.txt" "$k/README.txt"
+# The Kobo home-screen entry (NickelMenu), to copy to .adds/nm/weread (README).
+[ ! -f "$top/src/resident-$tag/device/nickelmenu-weread" ] || cp "$top/src/resident-$tag/device/nickelmenu-weread" "$k/nickelmenu-weread"
 sed '/^安装$/a\
 请自行下载 weread-1.8.8.apk，放进 wereadkobo.koplugin 目录，与 main.lua 同级。
 ' "$k/README.txt" > "$k/README.txt.new"

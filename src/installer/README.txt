@@ -28,3 +28,11 @@ Kobo Sage（Koboweread-Sage）
 - “阅读优化”里的“超时自动休眠”在 Sage 上还没有适配，请保持关闭。
 - 偶尔点击没有反应：触摸屏把手指误认成了手写笔，用手指按住两三秒再点即可。
 - 双键按住 2 秒后松手可回到 Android 启动器；启动器里“返回 KOReader”或按电源键回到 KOReader。
+
+从 Kobo 主页直接打开（推荐的日常入口）
+需要先装好 NickelMenu（https://github.com/pgaskin/NickelMenu），并且已经按上面的步骤装好微信读书。
+1. 把本文件夹里的 nickelmenu-weread 复制到 .adds/nm/ 下，改名为 weread（即 .adds/nm/weread）。
+2. Kobo 主页的 NickelMenu 菜单里会出现“微信讀書”（没出现就重启一次 Kobo）。
+3. 点它会启动 KOReader，联网后自动打开 Android 启动器和微信读书；按电源键回到 KOReader，
+   菜单里“关闭 Android”退出。
+菜单名用繁体，是因为 Kobo 的界面字体（英文界面和繁体中文界面）可能缺简体的“读”“书”，会显示成方块。
