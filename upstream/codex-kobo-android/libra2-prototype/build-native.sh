@@ -6,6 +6,9 @@ mkdir -p "$KOBO_BUILD_OUT"
 cc="$KOBO_ZIG_ROOT/zig"
 set --
 case "${KOBO_LIBRA2_RESOLUTION:-half}" in half) :;; native) set -- -DKOBO_LIBRA2_NATIVE;; *) exit 2;;esac
+# Kobo Sage (Koboweread-Sage, KOBO_PROFILE=sage): the Sage branch of device-profile.h comes first,
+# so the runtime layer's fb shim, fb probe, bridge and touch programs get the Sage geometry.
+case "${KOBO_PROFILE:-libra2}" in libra2) :;; sage) set -- "$@" -DKOBO_TARGET_SAGE;; *) exit 2;;esac
 "$cc" cc "$@" -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -DKOBO_TARGET_LIBRA2 -DFBINK_FOR_KOBO -DFBINK_MINIMAL -DFBINK_WITH_IMAGE -DFBINK_WITH_DRAW -I"$KOBO_FBINK_ROOT" -I"$KOBO_FBINK_ROOT/i2c-tools/include" "$src/display-bridge-prototype/live-display.c" "$KOBO_FBINK_ROOT/fbink.c" "$KOBO_FBINK_ROOT/qimagescale/qimagescale.c" "$KOBO_FBINK_ROOT/i2c-tools/lib/smbus.c" -lm -o "$KOBO_BUILD_OUT/live-display"
 "$cc" cc "$@" -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra -DKOBO_TARGET_LIBRA2 "$src/display-bridge-prototype/touch-forward.c" -o "$KOBO_BUILD_OUT/touch-forward"
 headers="$KOBO_ZIG_ROOT/lib/libc/include"
