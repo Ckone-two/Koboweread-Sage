@@ -441,3 +441,52 @@ __attribute__((constructor)) static void skia_font_cache(void){
  if(!access(KOBO_SKIA_DISABLED,0)&&access(KOBO_SKIA_PROBE,0)&&!access(KOBO_NEONBLIT_DISABLED,0)&&!access(KOBO_NEONCOLOR_DISABLED,0))return;
  if(!pthread_create(&t,0,skia_thread,0))pthread_detach(t);
 }
+
+/* WeRead self-update check (Koboweread-Sage, 2026-12-05). At start WeRead 1.9.7 asks
+ * GET https://weread.qq.com/test-flight/query?...; the answer (2.1.2, notice type 2) makes it
+ * download the 121 MB APK and then cover the reader with a dialog whose only button is
+ * "立即更新". Same approach as Veradroid-Libra2 v1.2.0 (tools/kobo/libkobo_madvise.c): in
+ * WeRead's own TLS writes, "/test-flight/quer" becomes "/test-flight/quel" (same length; the
+ * server answers 404 and nothing is recorded), as plain text (HTTP/1.1) or as the HPACK
+ * Huffman string of an HTTP/2 :path (12 bytes, RFC 7541 Appendix B, checked 2026-12-05:
+ * the last byte 0x6c becomes 0x68). Connections, other requests and other processes pass
+ * through unchanged. Off when the session leaves /data/local/tmp/kobo-updateblock-disabled
+ * (fast-v197/updateblock-disabled). Each rewrite is logged as WEREAD_UPDATE_CHECK_BLOCKED. */
+#define KOBO_UPDATEBLOCK_DISABLED "/data/local/tmp/kobo-updateblock-disabled"
+#define KOBO_RTLD_NEXT ((void *)0xfffffffe) /* bionic, 32-bit */
+typedef int (*kobo_ssl_write_fn)(void *,const void *,int);
+static kobo_ssl_write_fn kobo_real_ssl_write;
+static int kobo_updateblock=-1;
+static unsigned kobo_updateblock_count;
+static int kobo_find(const unsigned char *hay,int n,const unsigned char *needle,int m){
+ /* A plain loop: an equality-only memcmp becomes bcmp, which bionic lacks (zig would
+  * then link all of compiler-rt into the shim). */
+ for(int i=0;i+m<=n;i++){int j=0;while(j<m&&hay[i+j]==needle[j])j++;if(j==m)return i;}
+ return -1;
+}
+int SSL_write(void *ssl,const void *buf,int num){
+ kobo_ssl_write_fn real=__atomic_load_n(&kobo_real_ssl_write,__ATOMIC_ACQUIRE);
+ if(!real){
+  void *fn=dlsym(KOBO_RTLD_NEXT,"SSL_write");
+  if(!fn||fn==(void *)SSL_write){void *h=dlopen("libssl.so",2);fn=h?dlsym(h,"SSL_write"):0;}
+  if(!fn||fn==(void *)SSL_write)return -1;
+  real=(kobo_ssl_write_fn)fn;__atomic_store_n(&kobo_real_ssl_write,real,__ATOMIC_RELEASE);
+ }
+ if(!buf||num<12||num>4096||getuid()!=10007)return real(ssl,buf,num);
+ int on=__atomic_load_n(&kobo_updateblock,__ATOMIC_RELAXED);
+ if(on<0){on=access(KOBO_UPDATEBLOCK_DISABLED,0)!=0;__atomic_store_n(&kobo_updateblock,on,__ATOMIC_RELAXED);}
+ if(!on)return real(ssl,buf,num);
+ static const unsigned char plain[17]={'/','t','e','s','t','-','f','l','i','g','h','t','/','q','u','e','r'};
+ static const unsigned char hpack[12]={0x61,0x25,0x42,0x56,0x96,0x83,0x4d,0x3a,0x58,0xed,0x69,0x6c};
+ const unsigned char *p=buf;
+ int hp=kobo_find(p,num,hpack,12),pp=hp<0?kobo_find(p,num,plain,17):-1;
+ if(hp<0&&pp<0)return real(ssl,buf,num);
+ unsigned char copy[4096];
+ memcpy(copy,p,(size_t)num);
+ if(hp>=0)copy[hp+11]=0x68;else copy[pp+16]='l';
+ unsigned n=__atomic_add_fetch(&kobo_updateblock_count,1,__ATOMIC_RELAXED);
+ void *log=dlopen("liblog.so",2);
+ int (*say)(int,const char *,const char *,...)=log?(int (*)(int,const char *,const char *,...))dlsym(log,"__android_log_print"):0;
+ if(say)say(4,"KoboWeRead","WEREAD_UPDATE_CHECK_BLOCKED form=%s count=%u",hp>=0?"hpack":"plain",n);
+ return real(ssl,copy,num);
+}

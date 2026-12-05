@@ -247,10 +247,25 @@ odex=$app_dir/oat/arm/base.odex
 # fast/syncthrottle-disabled (WeRead re-downloads book light reads, best marks and chapter reviews on every open again).
 # fast/markusers-disabled (each book open looks up every best-mark user in SQLite again, no session cache).
 # fast/bookprefetch-disabled (no whole-book typesetting on power; the power status file is not bound).
+# fast/updateblock-disabled (WeRead's self-update check reaches the server again; see the purge below).
 # fast/homeonce-disabled (system_server starts the launcher before systemReady again; AMS then kills it and starts it a second time for HOME).
-for s in skia-disabled skia-probe memclass-disabled hwcskip-disabled neonblit-disabled neoncolor-disabled fontmap-disabled webviewpool-disabled gcms-disabled svcoff-disabled heapmax8-disabled logsync-disabled gesturewait-disabled pagefix-disabled memtrim-disabled segdict-disabled seglow-disabled fontcache-disabled poollow-disabled homeonce-disabled syncthrottle-disabled chapterprefetch-disabled markusers-disabled bookprefetch-disabled;do
+for s in updateblock-disabled skia-disabled skia-probe memclass-disabled hwcskip-disabled neonblit-disabled neoncolor-disabled fontmap-disabled webviewpool-disabled gcms-disabled svcoff-disabled heapmax8-disabled logsync-disabled gesturewait-disabled pagefix-disabled memtrim-disabled segdict-disabled seglow-disabled fontcache-disabled poollow-disabled homeonce-disabled syncthrottle-disabled chapterprefetch-disabled markusers-disabled bookprefetch-disabled;do
  if [ -e "$fast/$s" ];then : > "$root/data/local/tmp/kobo-$s";chmod 0644 "$root/data/local/tmp/kobo-$s";else rm -f "$root/data/local/tmp/kobo-$s";fi
 done
+# WeRead self-update (2026-12-05): the answer to its start-up check (2.1.2, notice type 2) is kept
+# in KVAppUpdate / KVAppUpdateFile, the 121 MB APK is downloaded to cache/downloader/ (partial
+# ones under app_download/tmp/), and from then on a dialog whose only button is "立即更新"
+# covers the reader at every start. Removed before every start unless fast-v197/
+# updatepurge-disabled exists; the check itself is rewritten inside WeRead by
+# libkobo_jit_config.so (off: fast-v197/updateblock-disabled). Same as Veradroid-Libra2 v1.2.0.
+if [ ! -e "$fast/updatepurge-disabled" ];then
+ wd=$root/data/data/com.tencent.weread.eink;purged=0
+ for p in "$wd"/databases/*/kv/KVAppUpdate* "$wd"/databases/kv/KVAppUpdate* "$wd"/cache/downloader/*.apk "$wd"/app_download/tmp/*.tmp;do
+  { [ -e "$p" ] || [ -L "$p" ]; } || continue
+  rm -rf "$p" && purged=$((purged+1))
+ done
+ echo "RESIDENT_UPDATE_PURGED entries=$purged"
+fi
 # Chapters typeset ahead around the current one (fast-v197/chapterprefetch-range,
 # one number 1-20; without it 3), read by ChapterPrefetch in WeRead.
 rm -f "$root/data/local/tmp/kobo-chapterprefetch-range"
