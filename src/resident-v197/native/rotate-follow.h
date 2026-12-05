@@ -11,9 +11,17 @@
 #define ROT_SETTLE 0.5
 #define ROT_RETRY 5.0
 #define ROT_SWITCH "/mnt/onboard/.adds/kobo-android-lab/resident-v197/rotate-disabled"
+#define ROT_ENABLE "/mnt/onboard/.adds/kobo-android-lab/resident-v197/rotate-enabled"
 struct rotate_follow { int enabled,applied,wanted;double since;unsigned reports,changes,failures; };
 static void rotate_init(struct rotate_follow *r,int resident){
- memset(r,0,sizeof(*r));r->enabled=resident&&access(ROT_SWITCH,F_OK)!=0;
+ memset(r,0,sizeof(*r));
+#ifdef KOBO_TARGET_SAGE
+ /* Kobo Sage: portrait only until the kx122 codes are checked there (M5);
+  * the file rotate-enabled next to ROT_SWITCH turns following on. */
+ r->enabled=resident&&access(ROT_ENABLE,F_OK)==0;
+#else
+ r->enabled=resident&&access(ROT_SWITCH,F_OK)!=0;
+#endif
  r->applied=resident?-1:0;r->wanted=0;
 }
 /* A gyro report (or the test hook); value is the raw MSC_RAW code. */

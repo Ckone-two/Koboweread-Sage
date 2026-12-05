@@ -60,7 +60,11 @@ static int test_tap(int *x,int *y){
  static const char path[]="/tmp/kobo-android-runtime/lab/test-tap";
  struct stat st;if(lstat(path,&st)||!S_ISREG(st.st_mode)||st.st_uid!=0||st.st_size>32)return 0;
  FILE *f=fopen(path,"r");int ok=f&&fscanf(f,"%d %d",x,y)==2;if(f)fclose(f);unlink(path);
+#ifdef KOBO_TARGET_SAGE
+ return ok&&*x>=0&&*y>=0&&*x<KOBO_FB_WIDTH&&*y<KOBO_FB_HEIGHT;
+#else
  return ok&&*x>=0&&*y>=0&&*x<1264&&*y<1680;
+#endif
 }
 /* Swipe test hook (resident): a root-owned regular file test-swipe holding
  * "X0 Y0 X1 Y1 MS" (Android screen pixels) becomes one contact moving in a
@@ -83,7 +87,12 @@ static int test_swipe_frame(struct test_swipe *s,struct input_event *ev){
  int x=s->x0+(s->x1-s->x0)*s->step/s->steps,y=s->y0+(s->y1-s->y0)*s->step/s->steps;
  TS_EV(EV_ABS,ABS_MT_SLOT,0);
  if(!s->step)TS_EV(EV_ABS,ABS_MT_TRACKING_ID,4242);
+#ifdef KOBO_TARGET_SAGE
+ /* Inverse of the Sage kobo_touch_map: x=(MAX_Y-ry)/S, y=rx/S. */
+ TS_EV(EV_ABS,ABS_MT_POSITION_X,y*KOBO_FB_SCALE);TS_EV(EV_ABS,ABS_MT_POSITION_Y,KOBO_TOUCH_MAX_Y-x*KOBO_FB_SCALE);TS_EV(EV_SYN,SYN_REPORT,0);
+#else
  TS_EV(EV_ABS,ABS_MT_POSITION_X,touch_mirror_y?raw_x_mirror(y*KOBO_FB_SCALE):y*KOBO_FB_SCALE);TS_EV(EV_ABS,ABS_MT_POSITION_Y,x*KOBO_FB_SCALE);TS_EV(EV_SYN,SYN_REPORT,0);
+#endif
 #undef TS_EV
  s->step++;return n;
 }
@@ -114,6 +123,21 @@ static void page_wipe_request(int previous){
  snprintf(request,sizeof(request),"%c %.6f\n",previous?'p':'n',now());
  request_control("/tmp/kobo-android-runtime/lab/resident-page-wipe",request);
 }
+#ifdef KOBO_TARGET_SAGE
+/* Kobo Sage: the keys are "soc@03000000:gpio-keys" (device-tree path prefix). */
+static int name_ends_with(const char *name,const char *suffix){
+ size_t n=strlen(name),s=strlen(suffix);return n>=s&&!strcmp(name+n-s,suffix);
+}
+static int open_input_suffix(const char *suffix,int flags){
+ for(int i=0;i<32;i++){
+  char path[32],name[128]={0};snprintf(path,sizeof(path),"/dev/input/event%d",i);
+  int fd=open(path,flags|O_CLOEXEC|O_NOFOLLOW);if(fd<0)continue;
+  if(ioctl(fd,EVIOCGNAME(sizeof(name)-1),name)>=0 && name_ends_with(name,suffix)){printf("HOST_INPUT_DEVICE name=%s path=%s\n",name,path);return fd;}
+  close(fd);
+ }
+ return -1;
+}
+#endif
 static int open_input_named(const char *want,int flags){
  for(int i=0;i<32;i++){
   char path[32],name[128]={0};snprintf(path,sizeof(path),"/dev/input/event%d",i);
@@ -172,15 +196,31 @@ int main(int argc,char **argv){
     ioctl(fd,EVIOCGMTSLOTS(sizeof(tracking)),tracking)<0 || ioctl(fd,EVIOCGMTSLOTS(sizeof(slot_x)),slot_x)<0 || ioctl(fd,EVIOCGMTSLOTS(sizeof(slot_y)),slot_y)<0){ioctl(fd,EVIOCGRAB,0);return 12;}
  slot=selected.value;
  for(int i=0;i<10;i++){coords[i][0]=slot_x[i+1];coords[i][1]=slot_y[i+1];if(tracking[i+1]>=0)active_slots|=1u<<i;}
+#ifdef KOBO_TARGET_SAGE
+ /* Kobo Sage: the Elan panel also reports the stylus (hovering too, through
+  * ABS_MT_DISTANCE) as a slot with ABS_MT_TOOL_TYPE=MT_TOOL_PEN. Only fingers
+  * are forwarded for now: pen slots never count as contact. */
+ unsigned pen_slots=0,pen_frames=0;int tool[11]={ABS_MT_TOOL_TYPE};
+ if(ioctl(fd,EVIOCGMTSLOTS(sizeof(tool)),tool)>=0)
+  for(int i=0;i<10;i++)if(tool[i+1]==MT_TOOL_PEN)pen_slots|=1u<<i;
+#endif
  if(active_slots){blocked=1;initial_contact=1;}
 #endif
  // Declared before any goto cleanup: the cleanup path reads them.
  struct edge_light edge={0};struct test_swipe swipe={0};struct rotate_follow rot;rotate_init(&rot,resident);
  int key_fd=-1,pwr_fd=-1;struct forma_buttons physical_keys={0};unsigned page_keys=0,key_refreshes=0,key_exits=0,exit_holds=0;int key_refreshed=0,power_home=0;
  if(interactive){
+#ifdef KOBO_TARGET_SAGE
+  key_fd=open_input_suffix(":gpio-keys",O_RDONLY|O_NONBLOCK);
+#else
   key_fd=open_input_named("gpio-keys",O_RDONLY|O_NONBLOCK);
+#endif
   char key_name[128]={0};unsigned long key_bits[(KEY_MAX+8*sizeof(long))/(8*sizeof(long))]={0};
+#ifdef KOBO_TARGET_SAGE
+  if(key_fd<0 || ioctl(key_fd,EVIOCGNAME(sizeof(key_name)),key_name)<0 || !name_ends_with(key_name,":gpio-keys") || ioctl(key_fd,EVIOCGBIT(EV_KEY,sizeof(key_bits)),key_bits)<0){rc=24;goto cleanup;}
+#else
   if(key_fd<0 || ioctl(key_fd,EVIOCGNAME(sizeof(key_name)),key_name)<0 || strcmp(key_name,"gpio-keys") || ioctl(key_fd,EVIOCGBIT(EV_KEY,sizeof(key_bits)),key_bits)<0){rc=24;goto cleanup;}
+#endif
   const int required[]={193,194,116};
 #define KEY_BIT(bits,c) (((bits)[(c)/(8*sizeof(long))]>>((c)%(8*sizeof(long))))&1)
   unsigned long pwr_bits[(KEY_MAX+8*sizeof(long))/(8*sizeof(long))]={0};
@@ -212,7 +252,11 @@ int main(int argc,char **argv){
  if(resident)printf("HOST_ROTATE_READY follow=%s\n",rot.enabled?"upright,upside-down":"off");
  if(resident)printf("HOST_EDGE_LIGHT_READY brightness=%s warmth=%s\n",edge.path[0]?edge.path[0]:"off",edge.path[1]?edge.path[1]:"off");
 #ifdef KOBO_TARGET_LIBRA2
+#ifdef KOBO_TARGET_SAGE
+ puts("HOST_TOUCH_FORWARD_READY protocol=elan-type-b single-finger=1 axis-transform=sage-swap-mirror-x-scale-clamp pen=ignored");
+#else
  printf("HOST_TOUCH_FORWARD_READY protocol=elan-type-b single-finger=1 axis-transform=swap-profile-scale-clamp%s\n",touch_mirror_y?"-mirror-y":"");
+#endif
 #else
  puts("HOST_TOUCH_FORWARD_READY protocol=forma-snow single-finger=1 axis-transform=mirror-y-swap-divide-two");
 #endif
@@ -372,6 +416,9 @@ int main(int argc,char **argv){
      if(active_slots&(active_slots-1))blocked=1;
     }else if(ev->code==ABS_MT_POSITION_X){coords[slot][0]=ev->value;}
     else if(ev->code==ABS_MT_POSITION_Y){coords[slot][1]=ev->value;}
+#ifdef KOBO_TARGET_SAGE
+    else if(ev->code==ABS_MT_TOOL_TYPE){if(ev->value==MT_TOOL_PEN)pen_slots|=1u<<slot;else pen_slots&=~(1u<<slot);}
+#endif
 #else
     if(ev->code==ABS_MT_SLOT){blocked=1;}
     else if(ev->code==ABS_MT_TRACKING_ID){
@@ -386,8 +433,16 @@ int main(int argc,char **argv){
     rc=17;goto cleanup;
    }else if(ev->type==EV_SYN && ev->code==SYN_REPORT){
 #ifdef KOBO_TARGET_LIBRA2
+#ifdef KOBO_TARGET_SAGE
+    pen_slots&=active_slots;
+    if(pen_slots && !pen_frames++)puts("HOST_PEN_IGNORED first=1");
+    {unsigned fingers=active_slots&~pen_slots;
+     mask=fingers;button=fingers!=0;
+     if(fingers){for(current=0;current<10 && !(fingers&(1u<<current));current++);}}
+#else
     mask=active_slots;button=active_slots!=0;
     if(active_slots){for(current=0;current<10 && !(active_slots&(1u<<current));current++);}
+#endif
 #endif
     if(blocked)exit_hold_cancel(&hold);
     if(!button){
