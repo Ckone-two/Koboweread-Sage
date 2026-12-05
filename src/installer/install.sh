@@ -45,7 +45,15 @@ printf 'running\n' > "$pd/install.state"
 progress 1 0 "检查设备"
 [ "$(id -u)" = 0 ] || fail 10 "需要以 root 运行（KOReader 在 Kobo 上本就是 root）"
 # N418 Libra 2 (i.MX6SLL, kernel 4.1.15); N428 Libra Colour (MT8113, kernel 4.9.77: built-in ashmem, binder32 module).
-case "$(cut -d, -f1 /mnt/onboard/.kobo/version 2>/dev/null)" in N418*|N428*) :;; *) fail 11 "这台设备不是 Kobo Libra 2 或 Libra Colour";;esac
+# N778 Kobo Sage (sunxi B300, kernel 4.9.56; Koboweread-Sage): only with a package built with KOBO_PROFILE=sage
+# (host device-profile "sage-..."), and that package only on a Sage.
+model=$(cut -d, -f1 /mnt/onboard/.kobo/version 2>/dev/null)
+profile=$(tar -xzOf "$pl/host.tar.gz" ./device-profile 2>/dev/null || :)
+case "$model" in
+ N418*|N428*) case "$profile" in sage-*) fail 11 "这个安装包是 Kobo Sage 版，不能装在 Libra 上";;esac;;
+ N778*) case "$profile" in sage-*) :;; *) fail 11 "这台 Kobo Sage 需要 Sage 版安装包（KOBO_PROFILE=sage）";;esac;;
+ *) fail 11 "这台设备不是 Kobo Libra 2、Libra Colour 或 Sage";;
+esac
 kver=$(uname -r)
 # kernels.list: "RELEASE FIRMWARE" per kernel this package has modules for.
 grep -q "^$kver " "$pl/kernels.list" 2>/dev/null || fail 12 "这个固件的内核还不受支持（当前内核 $kver；支持的固件：$(awk '{printf "%s ", $2}' "$pl/kernels.list" 2>/dev/null)）"
