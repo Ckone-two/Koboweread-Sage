@@ -113,6 +113,11 @@ if [ -n "${KOBO_PINYIN_SOURCE:-}" ];then
 fi
 for f in animation-scales.dex audit-runtime-fds kobo-mkswap kobo-squeeze libkobo_fb-hwc.so libkobo_jit_config.so native-memory-watchdog-fast.sh \
  hwc-lib/hwcomposer.default.so;do sha256 "$F/$f" > "$F/$f.sha256";done
+# Kobo Sage: loop direct I/O helper for the session (fast-v197/loop-dio-enabled).
+if [ "${KOBO_PROFILE:-libra2}" = sage ];then
+ "$top/tools/ziglang/zig" cc -target arm-linux-musleabi -mcpu=cortex_a9 -static -O2 -Wall -Wextra "$top/src/sage-tools/loop-dio.c" -o "$F/loop-dio"
+ sha256 "$F/loop-dio" > "$F/loop-dio.sha256"
+fi
 
 # 4. Android image tree from the recipe.
 log "image";mkdir -p "$w/payload"

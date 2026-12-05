@@ -69,6 +69,7 @@ cleanup() {
   echo 1 > /sys/block/zram0/reset 2>/dev/null || :;rm -f "$zram_node"
   rmmod kobo_zram && rmmod kobo_zsmalloc && echo FAST_ZRAM_MODULES_UNLOADED || { echo FAST_ZRAM_UNLOAD_FAILED;code=106; }
  fi
+ if [ "${zram_builtin:-0}" = 1 ];then echo 1 > /sys/block/zram0/reset 2>/dev/null && echo FAST_ZRAM_BUILTIN_RESET || { echo FAST_ZRAM_BUILTIN_RESET_FAILED;code=106; };rm -f "$zram_node";fi
  if [ "$pc_loaded" = 1 ];then rm -f "$pc_node";rmmod kobo_pagecache && echo FAST_PAGECACHE_MODULE_UNLOADED || { echo FAST_PAGECACHE_MODULE_UNLOAD_FAILED;code=106; };fi
  if [ -n "$old_gov" ];then echo "$old_gov" > "$gov" 2>/dev/null && echo "FAST_GOVERNOR_RESTORED=$old_gov" || echo FAST_GOVERNOR_RESTORE_FAILED;fi
  if [ "$native_selected" = 1 ];then
@@ -165,6 +166,14 @@ fi
 # written again just before the image is unmounted.
 df -Pk "$root" | awk 'NR==2 {print $4}' > "$res/image-free-kb" 2>/dev/null || :
 loopdev=$(awk -v root="$root" '$2==root {print $1}' /proc/mounts)
+# Kobo Sage (Koboweread-Sage): direct I/O on the image's loop device, so image pages are
+# cached once (in the ext4 inside) instead of also in vfat's cache of the image
+# file. Off unless fast-v197/loop-dio-enabled exists; the loop device goes with the image.
+if [ -e "$fast/loop-dio-enabled" ] && [ -n "$loopdev" ];then
+ if [ -f "$fast/loop-dio" ] && [ "$(sha256sum "$fast/loop-dio" | awk '{print $1}')" = "$(cat "$fast/loop-dio.sha256" 2>/dev/null)" ] && "$fast/loop-dio" "$loopdev" 1;then
+  echo "FAST_LOOP_DIO_ON dev=$loopdev dio=$(cat "/sys/block/${loopdev##*/}/loop/dio" 2>/dev/null)"
+ else echo FAST_LOOP_DIO_FAILED;fi
+fi
 # Test hooks left in the image by a session that ended (or froze) before the
 # touch forwarder took them would fire as soon as the next forwarder starts,
 # on whatever is on screen then (2026-11-01: a stale "140 520" pressed the
@@ -278,6 +287,18 @@ if [ ! -e "$fast/zram-disabled" ] && [ ! -e /sys/block/zram0 ];then
    [ "$(sha256sum "$fast/kobo-squeeze" | awk '{print $1}')" != "$(cat "$fast/kobo-squeeze.sha256")" ] || "$fast/kobo-squeeze" 64
   else echo FAST_ZRAM_SETUP_FAILED;fi
  else echo FAST_ZRAM_MODULE_LOAD_FAILED;fi
+# Kobo Sage (Koboweread-Sage): zram is built into the kernel (zram0 exists, no modules).
+# Used only with fast-v197/zram-builtin-mb (16-256, MB of uncompressed capacity),
+# lz4, swappiness 100 while on; swapoff, reset and swappiness restored in cleanup.
+elif [ ! -e "$fast/zram-disabled" ] && [ -f "$fast/zram-builtin-mb" ] && [ -e /sys/block/zram0 ] && [ "$(cat /sys/block/zram0/disksize)" = 0 ] && ! grep -q zram /proc/swaps;then
+ read -r zmb < "$fast/zram-builtin-mb" || zmb=
+ case "$zmb" in ''|*[!0-9]*) zmb=0;;esac
+ if [ "$zmb" -ge 16 ] && [ "$zmb" -le 256 ] && [ "$(sha256sum "$fast/kobo-mkswap" | awk '{print $1}')" = "$(cat "$fast/kobo-mkswap.sha256")" ];then
+  zram_builtin=1;zd=$(cat /sys/block/zram0/dev);rm -f "$zram_node";mknod "$zram_node" b "${zd%:*}" "${zd#*:}"
+  if echo lz4 > /sys/block/zram0/comp_algorithm && echo $((zmb*1048576)) > /sys/block/zram0/disksize && "$fast/kobo-mkswap" "$zram_node" >/dev/null && swapon "$zram_node";then
+   zram_on=1;old_swappiness=$(cat /proc/sys/vm/swappiness);echo 100 > /proc/sys/vm/swappiness;echo "FAST_ZRAM_SWAP_ON builtin=1 mb=$zmb alg=lz4"
+  else echo FAST_ZRAM_SETUP_FAILED builtin=1;fi
+ else echo FAST_ZRAM_BUILTIN_SKIPPED mb=$zmb;fi
 fi
 # Non-debuggable boot image (1.8.8 CPU work, off unless
 # fast-v197/bootnodebug-enabled exists). ART 7.0 compiles every boot image

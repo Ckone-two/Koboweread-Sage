@@ -33,7 +33,10 @@ filter=${KOBO_COMPILE_FILTER:-speed-profile}
 swap=
 # Its RSS then includes the mapped swap file (reclaimable, disk-backed), so the
 # RSS cap is higher; the MemAvailable floor (80 MiB) still guards the device.
-case "$filter" in speed-profile) max_bytes=157286400;max_ticks=900;max_rss=337920;; speed) max_bytes=314572800;max_ticks=1800;max_rss=471040;swap=--swap-file=/lab/fast/dex2oat.swap;; *) echo COMPILE_FILTER_UNSUPPORTED;exit 2;;esac
+# interpret-only (Koboweread-Sage, 340 MB RAM): verify every class ahead of time and keep the
+# dex in the odex (mapped from the file instead of extracted into anonymous memory),
+# no compiled code and no profile; the lightest compile that removes runtime verification.
+case "$filter" in interpret-only) max_bytes=157286400;max_ticks=900;max_rss=262144;; speed-profile) max_bytes=157286400;max_ticks=900;max_rss=337920;; speed) max_bytes=314572800;max_ticks=1800;max_rss=471040;swap=--swap-file=/lab/fast/dex2oat.swap;; *) echo COMPILE_FILTER_UNSUPPORTED;exit 2;;esac
 [ "$(id -u)" = 0 ]
 # A lock whose owner is gone (another boot, or the process ended: a session cut
 # off by a reboot leaves it) is not a session; launch-resident.sh treats it the
@@ -96,9 +99,13 @@ apk_have=$(sha256sum "$r$apk" | cut -d' ' -f1)
 [ "$apk_have" = "$apk_sha" ] || { [ "$apk_sha" = 351105bda1ac58bc037c2d604982635a24018eb0f9b9964abeb5b84647565f1c ] && [ "$apk_have" = fae543b19c935024d5f51ac0d42df00bc6ebb5de2fc197b51bb3131e3b16707d ]; } || { echo FAST_COMPILE_APK_HASH_MISMATCH;exit 6; }
 mkdir -p "$r/lab/fast"
 prof=$r/data/misc/profiles/cur/0/$pkg/primary.prof
-[ -s "$prof" ] || { echo FAST_COMPILE_NO_PROFILE;exit 7; }
-cp "$prof" "$r/lab/fast/weread.prof"
-sha256sum "$r/lab/fast/weread.prof"
+if [ "$filter" = interpret-only ];then profarg=
+else
+ [ -s "$prof" ] || { echo FAST_COMPILE_NO_PROFILE;exit 7; }
+ cp "$prof" "$r/lab/fast/weread.prof"
+ sha256sum "$r/lab/fast/weread.prof"
+ profarg=--profile-file=/lab/fast/weread.prof
+fi
 # Keep the previous candidate for rollback; only the newest is bind-mounted.
 if [ -f "$r$out" ] && [ -f "$r$out.sha256" ];then
  mv "$r$out" "$r/lab/fast/weread-speed-profile-prev.odex"
@@ -116,7 +123,7 @@ mount -t proc -o ro proc "$r/proc";proc=1
 export ANDROID_ROOT=/system ANDROID_DATA=/data ANDROID_STORAGE=/storage EXTERNAL_STORAGE=/storage/emulated/legacy
 export BOOTCLASSPATH=/system/framework/core-oj.jar:/system/framework/core-libart.jar:/system/framework/conscrypt.jar:/system/framework/okhttp.jar:/system/framework/core-junit.jar:/system/framework/bouncycastle.jar:/system/framework/ext.jar:/system/framework/framework.jar:/system/framework/telephony-common.jar:/system/framework/voip-common.jar:/system/framework/ims-common.jar:/system/framework/apache-xml.jar:/system/framework/org.apache.http.legacy.boot.jar
 start=$(cut -d' ' -f1 /proc/uptime)
-KOBO_VM_SHIM=1 nice -n 10 /bin/sh -c 'echo 800 > /proc/$$/oom_score_adj; exec "$@"' sh "$r/lab/legacy-exec" "$r" /system/bin/dex2oat --dex-file=$apk --oat-file=$out.new --oat-location=/$appdir/oat/arm/base.odex --instruction-set=arm --instruction-set-variant=cortex-a9 --compiler-filter=$filter $swap --profile-file=/lab/fast/weread.prof --compile-pic --runtime-arg -Xms16m --runtime-arg -Xmx96m --runtime-arg -Xnorelocate -j1 > "$r/lab/fast/compile.log" 2>&1 &
+KOBO_VM_SHIM=1 nice -n 10 /bin/sh -c 'echo 800 > /proc/$$/oom_score_adj; exec "$@"' sh "$r/lab/legacy-exec" "$r" /system/bin/dex2oat --dex-file=$apk --oat-file=$out.new --oat-location=/$appdir/oat/arm/base.odex --instruction-set=arm --instruction-set-variant=cortex-a9 --compiler-filter=$filter $swap $profarg --compile-pic --runtime-arg -Xms16m --runtime-arg -Xmx96m --runtime-arg -Xnorelocate -j1 > "$r/lab/fast/compile.log" 2>&1 &
 pid=$!
 (
  ticks=0

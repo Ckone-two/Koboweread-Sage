@@ -36,6 +36,9 @@ static int model_is(const char *prefix){
  char b[16]={0};FILE *f=fopen("/mnt/onboard/.kobo/version","r");if(!f)return 0;
  int ok=fgets(b,sizeof(b),f)&&!strncmp(b,prefix,strlen(prefix));fclose(f);return ok;
 }
+#ifdef KOBO_TARGET_SAGE
+static int keys_swapped;
+#endif
 static unsigned skipped_events;
 static unsigned rejected_events;
 static int request_control(const char *path,const char *reason){
@@ -234,7 +237,18 @@ int main(int argc,char **argv){
   if(pwr_fd>=0 && (ioctl(pwr_fd,EVIOCGRAB,1)<0 || ioctl(pwr_fd,EVIOCGKEY(sizeof(pwr_bits)),pwr_bits)<0)){rc=24;goto cleanup;}
   if(pwr_fd>=0 && KEY_BIT(pwr_bits,116))key_bits[116/(8*sizeof(long))]|=1ul<<(116%(8*sizeof(long)));
   unsigned held=0;for(unsigned k=0;k<3;k++)if(KEY_BIT(key_bits,required[k]))held|=1u<<k;
+#ifdef KOBO_TARGET_SAGE
+  keys_swapped=resident && access("/mnt/onboard/.adds/kobo-android-lab/resident-v197/page-keys-swapped",F_OK)==0;
+  if(keys_swapped){
+   // Keys already held at start are counted by physical key, like later events.
+   unsigned a=held&1u,b=(held>>1)&1u;held=(held&~3u)|(a<<1)|b;
+  }
+  forma_buttons_init(&physical_keys,held);
+  if(keys_swapped)puts("HOST_FORMA_BUTTONS_READY upper=previous lower=next swapped=1 next_hold_1s=refresh previous_release_3s=screenshot chord_hold_2s=home power_release=exit");
+  else puts("HOST_FORMA_BUTTONS_READY upper=next lower=previous next_hold_1s=refresh previous_release_3s=screenshot chord_hold_2s=home power_release=exit");
+#else
   forma_buttons_init(&physical_keys,held);puts("HOST_FORMA_BUTTONS_READY upper=next lower=previous next_hold_1s=refresh previous_release_3s=screenshot chord_hold_2s=home power_release=exit");
+#endif
  }
  const char *wipe_setting=getenv("KOBO_PAGE_WIPE");
  int page_wipe=resident && wipe_setting && !strcmp(wipe_setting,"1");
@@ -337,6 +351,12 @@ int main(int argc,char **argv){
     if(key->type==EV_SYN && key->code==SYN_DROPPED){rc=25;goto cleanup;}
     if(key->type==EV_MSC && key->code==MSC_RAW){printf("HOST_GYRO value=0x%x\n",key->value);rotate_report(&rot,key->value,now());continue;}
     if(key->type!=EV_KEY)continue;
+#ifdef KOBO_TARGET_SAGE
+    // Optional page-key swap (Koboweread-Sage): with resident-v197/page-keys-swapped the
+    // lower key turns forward. Swapping the codes here keeps every later rule
+    // (next/previous, hold-to-refresh, screenshot, 180-degree rotation) on the physical key.
+    if(keys_swapped && (key->code==193 || key->code==194))key->code=(unsigned short)(193+194-key->code);
+#endif
     last_input=now();
     if(!physical_keys.pressed && key->value==1)key_refreshed=0;
     // Claim only a fresh power press preceded by the current next-page key.
