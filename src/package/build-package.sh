@@ -130,6 +130,9 @@ if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  "$jdk/bin/java" -cp "$KOBO_TOOLS/android/d8.jar" com.android.tools.r8.D8 --min-api 24 --lib "$KOBO_TOOLS/android/android.jar" --output "$w/natcheck/d" "$w/natcheck/c/"*.class
  cp "$w/natcheck/d/classes.dex" "$F/native-check-density.dex"
  sha256 "$F/native-check-density.dex" > "$F/native-check-density.dex.sha256"
+ # Default density on the Sage: 224 (514x685 dp; WeRead size 18 reads like a Kindle Oasis 3,
+ # user's choice 2026-12-05). Delete fast-v197/lcd-density for the image's fixed 320.
+ echo 224 > "$F/lcd-density"
 fi
 
 # 4. Android image tree from the recipe.

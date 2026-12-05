@@ -519,6 +519,7 @@ echo RESIDENT_COMPONENTS_BOUND
 # fixes ro.sf.lcd_density=320, the Libra 1264x1680 value; on the Sage's 720x960 that
 # is only 360 dp wide. fast/lcd-density (one number, 100..480) binds a build that
 # takes the value from data/local/tmp/kobo-lcd-density instead; no file = 320 as before.
+# The Sage package installs lcd-density=224 as the default.
 # The display check (native-check.dex, run as a system process) asserts 320, so its
 # variant that accepts the configured value is bound with it: both or neither.
 rm -f "$root/data/local/tmp/kobo-lcd-density"
