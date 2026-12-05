@@ -2,6 +2,7 @@
 #ifndef KOBO_ANDROID_DEVICE_PROFILE_H
 #define KOBO_ANDROID_DEVICE_PROFILE_H
 #if defined(KOBO_TARGET_SAGE)
+#define KOBO_PROFILE_HAS_SAGE 1
 /* Kobo Sage (N778, sunxi B300, kernel 4.9.56). Built together with
  * KOBO_TARGET_LIBRA2, whose other meanings (Elan type-B touch, wlan0) also
  * hold here. Panel 1440x1920 portrait as FBInk reports it (the real fb is a

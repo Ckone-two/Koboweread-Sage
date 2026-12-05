@@ -6,6 +6,9 @@
 // publishes the state itself. Every other process sees the original device.
 #include <linux/fb.h>
 #include "../libra2-prototype/device-profile.h"
+#if defined(KOBO_TARGET_SAGE) && !defined(KOBO_PROFILE_HAS_SAGE)
+#error "KOBO_TARGET_SAGE build picked up a device-profile.h without the Sage branch"
+#endif
 #include <stdarg.h>
 extern long syscall(long,...);
 extern int readlink(const char*,char*,unsigned);
