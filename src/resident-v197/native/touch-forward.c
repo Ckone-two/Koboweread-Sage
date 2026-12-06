@@ -230,6 +230,23 @@ int main(int argc,char **argv){
  // Declared before any goto cleanup: the cleanup path reads them.
  struct edge_light edge={0};struct test_swipe swipe={0};struct rotate_follow rot;rotate_init(&rot,resident);
  int key_fd=-1,pwr_fd=-1;struct forma_buttons physical_keys={0};unsigned page_keys=0,key_refreshes=0,key_exits=0,exit_holds=0;int key_refreshed=0,power_home=0;
+ /* Koboweread-Sage (2026-12-06, after a night the battery ran flat with
+  * Android in front): the forwarder holds gpio-keys, so KOReader never saw the
+  * sleep cover (KEY 35, pressed = closed), and a closed cover on the screen
+  * kept sending touches that reset the idle timer.
+  *   cover:  closing it hands over to KOReader to suspend (reason=cover-suspend),
+  *           as KOReader would; KOBO_SLEEP_COVER=ignore (KOReader's "ignore all
+  *           sleepcover events", written by the plugin) keeps Android in front.
+  *           While it is closed every touch is dropped and is not activity.
+  *   power:  a short press suspends (reason=power-suspend); held 1 s or more,
+  *           back to KOReader as before (reason=physical-keys).
+  *   touch:  one contact held 120 s or more (something lying on the screen)
+  *           is dropped and stops counting as activity.
+  *   idle:   checked on every pass, not only when no event came for 100 ms.
+  *   status: HOST_IDLE_STATUS once a minute, for the persistent log. */
+ int cover_closed=0,cover_suspend=1,touch_stuck=0;double contact_since=0,power_began=0,next_status=0;unsigned cover_closes=0,stuck_contacts=0;
+ {const char *cover=getenv("KOBO_SLEEP_COVER");if(cover && !strcmp(cover,"ignore"))cover_suspend=0;}
+ (void)cover_suspend;(void)power_began;(void)cover_closes;(void)stuck_contacts; // used on the Sage only
  if(interactive){
 #ifdef KOBO_TARGET_SAGE
   key_fd=open_input_suffix(":gpio-keys",O_RDONLY|O_NONBLOCK);
@@ -262,6 +279,8 @@ int main(int argc,char **argv){
    unsigned a=held&1u,b=(held>>1)&1u;held=(held&~3u)|(a<<1)|b;
   }
   forma_buttons_init(&physical_keys,held);
+  cover_closed=resident && KEY_BIT(key_bits,35);
+  if(resident)printf("HOST_COVER_READY closed=%d mode=%s power_short=suspend power_hold_1s=exit\n",cover_closed,cover_suspend?"suspend":"ignore");
   if(keys_swapped)puts("HOST_FORMA_BUTTONS_READY upper=previous lower=next swapped=1 next_hold_1s=refresh previous_release_3s=screenshot chord_hold_2s=home power_release=exit");
   else puts("HOST_FORMA_BUTTONS_READY upper=next lower=previous next_hold_1s=refresh previous_release_3s=screenshot chord_hold_2s=home power_release=exit");
 #else
@@ -315,10 +334,22 @@ int main(int argc,char **argv){
    key_refreshed=1;key_refreshes++;puts("HOST_FORMA_KEY_REFRESH_REQUESTED");
   }
   struct pollfd pollers[3]={{.fd=fd,.events=POLLIN},{.fd=key_fd,.events=POLLIN},{.fd=pwr_fd,.events=POLLIN}};int ready=poll(pollers,3,100);
-  if(ready<0){if(errno==EINTR)continue;rc=14;break;}if(!ready){
-   double tick=now();
-   if(idle_timeout && tick-last_input>=idle_timeout && tick>=next_power_check &&
-      !button && !down && !hold.state && !edge.state && !physical_keys.pressed){
+  if(ready<0){if(errno==EINTR)continue;rc=14;break;}
+  double tick=now();
+  if(resident && button && contact_since>0 && !touch_stuck && tick-contact_since>=120){
+   // A panel may stop reporting a contact that does not move: decided by time here.
+   touch_stuck=1;stuck_contacts++;printf("HOST_TOUCH_STUCK held=%.0f at=%.3f\n",tick-contact_since,tick);
+   exit_hold_cancel(&hold);if(edge.state==EDGE_PENDING)edge.state=EDGE_IDLE;else if(edge.state)edge_end(&edge,tick);
+   if(down){if(send_event(sock,3,lastx,lasty,&sequence)<0){rc=19;goto cleanup;}down=0;}
+   blocked=1;
+  }
+  if(resident && tick>=next_status){
+   next_status=tick+60;
+   printf("HOST_IDLE_STATUS idle=%.0f timeout=%u button=%d down=%d hold=%d edge=%d keys=%x cover=%d stuck=%d raw_events=%u gestures=%u page_keys=%u\n",
+    tick-last_input,idle_timeout,button,down,hold.state,edge.state,physical_keys.pressed,cover_closed,touch_stuck,raw_events,gestures,page_keys);
+  }
+  if(idle_timeout && tick-last_input>=idle_timeout && tick>=next_power_check &&
+     (!button || cover_closed || touch_stuck) && !down && !hold.state && !edge.state && !physical_keys.pressed){
     next_power_check=tick+5;
     char status[32];
 #ifdef KOBO_PROFILE_HAS_SAGE
@@ -334,10 +365,11 @@ int main(int argc,char **argv){
      fclose(battery);
      if(discharging){
       if(request_control("/tmp/kobo-android-runtime/lab/interactive-session-finish","reason=idle-suspend\n")<0){rc=23;goto cleanup;}
-      puts("HOST_IDLE_SUSPEND_REQUESTED");goto cleanup;
+      printf("HOST_IDLE_SUSPEND_REQUESTED idle=%.0f cover=%d stuck=%d\n",tick-last_input,cover_closed,touch_stuck);goto cleanup;
      }
     }
-   }
+  }
+  if(!ready){
    exit_hold_tick(&hold,tick);
    int report;
    if(resident && (report=test_rotate())>=0){printf("HOST_TEST_ROTATE value=0x%x\n",report);rotate_report(&rot,report,now());}
@@ -380,6 +412,21 @@ int main(int argc,char **argv){
     // lower key turns forward. Swapping the codes here keeps every later rule
     // (next/previous, hold-to-refresh, screenshot, 180-degree rotation) on the physical key.
     if(keys_swapped && (key->code==193 || key->code==194))key->code=(unsigned short)(193+194-key->code);
+    if(resident && key->code==35){
+     if(key->value==1 && !cover_closed){
+      cover_closed=1;cover_closes++;printf("HOST_COVER_CLOSED mode=%s at=%.3f\n",cover_suspend?"suspend":"ignore",now());
+      if(cover_suspend){
+       if(request_control("/tmp/kobo-android-runtime/lab/interactive-session-finish","reason=cover-suspend\n")<0){rc=23;goto cleanup;}
+       puts("HOST_COVER_SUSPEND_REQUESTED");goto cleanup;
+      }
+      // Kept in front: drop the contact in progress; later frames are blocked.
+      exit_hold_cancel(&hold);if(edge.state==EDGE_PENDING)edge.state=EDGE_IDLE;else if(edge.state)edge_end(&edge,now());
+      if(down){if(send_event(sock,3,lastx,lasty,&sequence)<0){rc=19;goto cleanup;}down=0;}
+      blocked=1;last_input=now();
+     }else if(key->value==0 && cover_closed){cover_closed=0;last_input=now();printf("HOST_COVER_OPENED at=%.3f\n",now());}
+     continue;
+    }
+    if(resident && key->code==116 && key->value==1)power_began=now();
 #endif
     last_input=now();
     if(!physical_keys.pressed && key->value==1)key_refreshed=0;
@@ -418,6 +465,13 @@ int main(int argc,char **argv){
      int result=send_event(sock,6,0,0,&sequence);if(result<0){rc=29;goto cleanup;}
      printf("HOST_RESIDENT_CHORD_HOME_RELEASED ack=%d\n",result);continue;
     }
+#ifdef KOBO_TARGET_SAGE
+    if(resident && action==FORMA_EXIT && power_exit && key->code==116 && power_began>0 && now()-power_began<1.0){
+     if(request_control("/tmp/kobo-android-runtime/lab/interactive-session-finish","reason=power-suspend\n")<0){rc=23;goto cleanup;}
+     key_exits++;printf("HOST_POWER_SUSPEND_REQUESTED held=%.3f\n",now()-power_began);goto cleanup;
+    }
+    if(resident && action==FORMA_EXIT && power_exit && power_began>0)printf("HOST_POWER_HOLD_EXIT held=%.3f\n",now()-power_began);
+#endif
     if(action==FORMA_EXIT){if(request_control("/tmp/kobo-android-runtime/lab/interactive-session-finish","reason=physical-keys\n")<0){rc=23;goto cleanup;}key_exits++;puts("HOST_FORMA_KEY_EXIT_RELEASED");goto cleanup;}
     if(action==FORMA_REFRESH){if(request_control("/tmp/kobo-android-runtime/lab/interactive-refresh-request","refresh\n")<0){rc=26;goto cleanup;}key_refreshes++;puts("HOST_FORMA_KEY_REFRESH_REQUESTED");}
     if(action==FORMA_PREVIOUS || action==FORMA_NEXT){
@@ -436,7 +490,7 @@ int main(int argc,char **argv){
   n=read(fd,events,sizeof(events));
   if(n<0){if(errno==EINTR || errno==EAGAIN)continue;rc=15;break;}
   if(n<=0 || n%sizeof(struct input_event)){rc=16;break;}
-  last_input=now();
+  if(!cover_closed && !touch_stuck)last_input=now();
  process:
   for(size_t i=0;i<(size_t)n/sizeof(*events);i++){
    struct input_event *ev=&events[i];raw_events++;
@@ -500,6 +554,11 @@ int main(int argc,char **argv){
     if(active_slots){for(current=0;current<10 && !(active_slots&(1u<<current));current++);}
 #endif
 #endif
+    if(resident){
+     if(!button){contact_since=0;touch_stuck=0;}
+     else if(contact_since<=0)contact_since=now();
+     if(cover_closed || touch_stuck)blocked=1;
+    }
     if(blocked)exit_hold_cancel(&hold);
     if(!button){
      if(edge.state && edge_end(&edge,now())==EDGE_FLUSH){
@@ -554,6 +613,7 @@ cleanup:
  close(fd);close(sock);
 #ifdef KOBO_TARGET_SAGE
  printf("HOST_PEN_CLOSED mode=%d episodes=%u frames=%u\n",pen_mode,pen_episodes,pen_frames);
+ if(resident)printf("HOST_COVER_CLOSED_SUMMARY closes=%u closed=%d stuck_contacts=%u idle=%.0f\n",cover_closes,cover_closed,stuck_contacts,now()-last_input);
 #endif
  printf("HOST_TOUCH_FORWARD_CLOSED gestures=%u events=%u result=%d raw_events=%u blocked_frames=%u multi_frames=%u initial_contact=%d skipped_events=%u rejected_events=%u exit_holds=%u\n",gestures,sequence,rc,raw_events,blocked_frames,multi_frames,initial_contact,skipped_events,rejected_events,exit_holds);return rc;
 }

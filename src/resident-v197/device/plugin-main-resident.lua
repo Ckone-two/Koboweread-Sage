@@ -66,17 +66,53 @@ local failures = {
 }
 local ctl = base .. "resident-v197/resident-ctl.sh"
 local suspend_request = base .. "resident-v197-suspend-request"
+-- The forwarder holds the keys while Android is in front, so KOReader never
+-- sees the sleep cover there (2026-12-06). Before each return to Android the
+-- plugin writes KOReader's own setting for it, read by resident-loop.sh:
+-- "ignore" ("Ignore all sleepcover events") keeps Android in front when the
+-- cover closes; otherwise the cover hands over to KOReader to suspend.
+local function writeSleepCover()
+    local f = io.open(base .. "resident-v197-sleepcover", "w")
+    if not f then return end
+    f:write(G_reader_settings:isTrue("ignore_power_sleepcover") and "ignore\n" or "suspend\n")
+    f:close()
+end
+-- Request "<owner> <reason>": idle (only on battery, as before), power (a
+-- short press in Android) or cover (the sleep cover closed in Android).
 function WeReadLab:suspendIfRequested()
-    local owner = read(suspend_request)
-    if not owner then return end
+    local request = read(suspend_request)
+    if not request then return end
     os.remove(suspend_request)
     local state = read(base .. "resident-v197-state") or ""
-    if owner:match("^%d+\n$") and state:match("^state=background\n") and state:match("\nowner=(%d+)\n") == owner:match("^(%d+)\n$")
-        and controllerAlive() and not Device:getPowerDevice():isCharging() then
-        logger.info("WeReadLab197 idle suspend")
+    local owner, reason = request:match("^(%d+) (%a+)\n$")
+    if not owner then owner, reason = request:match("^(%d+)\n$"), "idle" end
+    if not owner or (reason ~= "idle" and reason ~= "power" and reason ~= "cover") then return end
+    if state:match("^state=background\n") and state:match("\nowner=(%d+)\n") == owner
+        and controllerAlive() and (reason ~= "idle" or not Device:getPowerDevice():isCharging()) then
+        logger.info("WeReadLab197 suspend", reason)
         self.idle_suspend_session = state
+        -- KOReader's own handling of a closed cover: the power key does not
+        -- wake it until the cover opens (not with "ignore sleepcover wakeup").
+        if reason == "cover" and not G_reader_settings:isTrue("ignore_open_sleepcover") then
+            Device.is_cover_closed = true
+        end
         UIManager:suspend()
     end
+end
+-- Low battery (resident-loop.sh stopped Android below the limit, 2026-12-06).
+local function lowBatteryNotice()
+    local seen = read(base .. "resident-v197-lowbattery")
+    if not seen then return false end
+    os.remove(base .. "resident-v197-lowbattery")
+    UIManager:show(InfoMessage:new { text = "电量低，已自动关闭 Android，避免没电时损坏阅读环境。\n\n请先充电。" })
+    return true
+end
+local function batteryTooLow()
+    local power = Device:getPowerDevice()
+    if power:isCharging() or read(base .. "fast-v197/lowbattery-disabled") then return false end
+    local limit = tonumber((read(base .. "fast-v197/lowbattery-percent") or ""):match("^(%d+)")) or 10
+    if limit < 1 or limit > 49 then limit = 10 end
+    return (power:getCapacity() or 100) < limit, limit
 end
 local function residentState()
     if not read(ctl) then return "none" end
@@ -350,6 +386,7 @@ function WeReadLab:holdAwake(grace)
                 UIManager:setDirty("all", "full")
             end
             if show_failure then self:showStartupFailure() end
+            lowBatteryNotice()
             local ok, err = pcall(syncFrontlight)
             if not ok then logger.warn("WeReadLab197 frontlight sync failed", err) end
             self:suspendIfRequested()
@@ -368,6 +405,7 @@ function WeReadLab:onResume()
     UIManager:scheduleIn(1, function()
         if read(base .. "resident-v197-state") ~= session or not controllerAlive()
             or residentState() ~= "background" then return end
+        writeSleepCover()
         if os.execute("/bin/sh " .. ctl .. " foreground </dev/null >/dev/null 2>&1") == 0 then
             self:holdAwake(15)
             logger.info("WeReadLab197 restoring foreground after idle suspend")
@@ -509,6 +547,13 @@ end
 function WeReadLab:openResident(tuning)
     -- A leftover from a 阅读优化 start that never got going.
     if not tuning then os.remove(base .. "resident-v197/tuning-once") end
+    writeSleepCover()
+    lowBatteryNotice()
+    local low, limit = batteryTooLow()
+    if low and residentState() == "none" and not controllerAlive() then
+        UIManager:show(InfoMessage:new { text = "电量低于 " .. limit .. "%，请先充电再打开微信读书。", timeout = 5 })
+        return
+    end
     if compileState() == "running" then
         self:watchCompile()
         UIManager:show(InfoMessage:new { text = "正在重新编译加速文件，请等它完成后再启动。", timeout = 5 })
@@ -552,6 +597,7 @@ function WeReadLab:openTuning()
         UIManager:show(InfoMessage:new { text = "正在重新编译加速文件，请等它完成后再进入。", timeout = 5 })
         return
     end
+    writeSleepCover()
     local state = residentState()
     if state == "background" then
         if os.execute("/bin/sh " .. ctl .. " tuning </dev/null >/dev/null 2>&1") == 0 then

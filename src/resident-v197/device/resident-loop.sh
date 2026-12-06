@@ -19,6 +19,7 @@ resident_state(){
  printf 'state=%s\nsince_uptime=%s\nboot_id=%s\nowner=%s\n' "$mode" "$since" "$(cat /proc/sys/kernel/random/boot_id)" "$$" > "$public_state.new"
  mv "$public_state.new" "$public_state"
  echo "RESIDENT_STATE state=$mode uptime=$since"
+ plog_tick force
 }
 # One-word request from a regular, unlinked, fixed-owner file; removed once read.
 take_request(){ # path owner_uid
@@ -202,6 +203,53 @@ battery_state(){
  battery_seen="$bc $bs"
  printf 'capacity %s\nstatus %s\n' "$bc" "$bs" > "$marker_dir/battery.new" && chmod 0644 "$marker_dir/battery.new" && mv "$marker_dir/battery.new" "$marker_dir/battery"
 }
+# Low battery (Koboweread-Sage, 2026-12-06: the battery ran flat overnight
+# with Android in front, the image was left unclean and needed e2fsck):
+# below fast-v197/lowbattery-percent (default 10) on battery, stop Android
+# cleanly, in front or behind KOReader. Off with fast-v197/lowbattery-disabled.
+low_battery(){
+ [ "$battery_on" = 1 ] && [ ! -e "$base/fast-v197/lowbattery-disabled" ] || return 1
+ lb_limit=10;read -r lb_limit < "$base/fast-v197/lowbattery-percent" 2>/dev/null || :
+ case "$lb_limit" in [1-9]|[1-4][0-9]) :;; *) lb_limit=10;;esac
+ set -- $battery_seen
+ [ -n "${1:-}" ] && [ "${2:-}" = Discharging ] && [ "$1" -lt "$lb_limit" ]
+}
+# Persistent event log (2026-12-06): the session log, touch-forward's log and
+# the kernel's suspend counters live in RAM and were lost with the power. Every
+# 3 minutes, and at each state change, a few lines go to the onboard storage:
+# state, battery, memory, suspend counters, the forwarder's key lines and new
+# lowmemorykiller lines; synced at once. Two files of at most 256 KiB
+# (resident-v197-events.log, .1). Off with resident-v197/eventlog-disabled.
+plog=$base/resident-v197-events.log
+plog_next=0;plog_tf=0;plog_lmk=0
+plog_write(){ # lines on stdin
+ [ ! -e "$base/resident-v197/eventlog-disabled" ] || { cat > /dev/null;return 0; }
+ if [ "$(stat -c %s "$plog" 2>/dev/null || echo 0)" -gt 262144 ];then mv -f "$plog" "$plog.1";fi
+ sed "s/^/$(date '+%m-%d %H:%M:%S') /" >> "$plog";sync
+}
+plog_event(){ printf '%s\n' "$*" | plog_write; }
+plog_tick(){ # [force]
+ up=$(awk '{print int($1)}' /proc/uptime)
+ [ -n "${1:-}" ] || [ "$up" -ge "$plog_next" ] || return 0
+ plog_next=$((up+180))
+ {
+  ma=;while read -r k v rest;do [ "$k" = MemAvailable: ] && { ma=$v;break; };done < /proc/meminfo
+  ss=;[ -r /sys/kernel/debug/suspend_stats ] && ss=$(head -n 2 /sys/kernel/debug/suspend_stats | tr -d ' ' | tr ':\n' '= ')
+  wd=$(grep NATIVE_MEMORY_SAMPLE "$root/lab/native-resolution/memory.log" 2>/dev/null | tail -n 1 | sed 's/.*minimum_kib=/session_min_kib=/')
+  cur=;read -r cur < "$battery_dir/current_now" 2>/dev/null || :
+  echo "TICK up=$up state=$mode bat=${battery_seen:-?} current_ma=${cur:-?} avail_kib=${ma:-?} $wd ${ss:-suspend_stats=?}"
+  tf="$root/lab/native-resolution/touch-forward.log"
+  if [ -f "$tf" ];then
+   sz=$(stat -c %s "$tf");[ "$sz" -ge "$plog_tf" ] || plog_tf=0
+   tail -c +$((plog_tf+1)) "$tf" | grep -E '^HOST_(IDLE|COVER|POWER|TOUCH_STUCK|PEN_CLOSED|TOUCH_FORWARD_CLOSED|RESIDENT_.*HOME|FORMA_KEY_EXIT)' | tail -n 20
+   plog_tf=$sz
+  fi
+  n=$(dmesg | grep -c 'lowmemorykiller')
+  if [ "$n" -lt "$plog_lmk" ];then plog_lmk=0;fi
+  [ "$n" = "$plog_lmk" ] || dmesg | grep 'lowmemorykiller' | tail -n $((n-plog_lmk)) | tail -n 10 | sed 's/^/LMK /'
+  plog_lmk=$n
+ } | plog_write
+}
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
 open_tuning(){ awk '{print $1}' /proc/uptime > "$marker_dir/open-tuning.new";chmod 0644 "$marker_dir/open-tuning.new";mv "$marker_dir/open-tuning.new" "$marker_dir/open-tuning";echo RESIDENT_OPEN_TUNING; }
@@ -254,8 +302,12 @@ foreground_enter(){
  # SIGSTOP takes effect only once KOReader leaves an uninterruptible call (an
  # e-ink refresh it just requested); the forwarder requires both stopped.
  poll_until 50 'readers_stopped' || echo RESIDENT_KOREADER_STOP_SLOW
+ # Sleep cover (2026-12-06): KOReader's own setting, written by the plugin
+ # before each return to Android: "ignore" for "ignore all sleepcover events".
+ sleep_cover=suspend;[ "$(head -n 1 "$base/resident-v197-sleepcover" 2>/dev/null)" != ignore ] || sleep_cover=ignore
+ plog_tf=0
  for touch_attempt in 1 2;do
-  KOBO_IDLE_SUSPEND_SECONDS=$idle_seconds KOBO_PAGE_WIPE=$page_wipe "$root/lab/native-resolution/touch-forward" 43200 --resident > "$root/lab/native-resolution/touch-forward.log" 2>&1 &
+  KOBO_SLEEP_COVER=$sleep_cover KOBO_IDLE_SUSPEND_SECONDS=$idle_seconds KOBO_PAGE_WIPE=$page_wipe "$root/lab/native-resolution/touch-forward" 43200 --resident > "$root/lab/native-resolution/touch-forward.log" 2>&1 &
   touch_pid=$!
   poll_until 30 'grep -q HOST_TOUCH_FORWARD_READY "$root/lab/native-resolution/touch-forward.log" || ! kill -0 "$touch_pid" 2>/dev/null' || :
   kill -0 "$touch_pid" 2>/dev/null && break
@@ -307,10 +359,13 @@ background_enter(){
  if [ -n "${KOBO_RESIDENT_GOVERNOR:-}" ] && [ -w "$gov" ];then echo "$KOBO_RESIDENT_GOVERNOR" > "$gov";fi
  sync
  android_freeze
- if [ "${1:-}" = reason=idle-suspend ];then
-  printf '%s\n' "$$" > "$suspend_request.new" && mv "$suspend_request.new" "$suspend_request"
-  echo RESIDENT_IDLE_SUSPEND_HANDOFF
- fi
+ # Idle, a short power press or the closed sleep cover (2026-12-06): KOReader
+ # suspends at once and brings Android back on wake. The reason goes along:
+ # an idle timeout does not suspend on a charger, the other two do.
+ case "${1:-}" in reason=idle-suspend|reason=power-suspend|reason=cover-suspend)
+  printf '%s %s\n' "$$" "${1#reason=}" > "$suspend_request.new" && mv "$suspend_request.new" "$suspend_request"
+  echo "RESIDENT_IDLE_SUSPEND_HANDOFF reason=${1#reason=}";;
+ esac
  resident_state background
 }
 # Ask the input helper (WeReadInteractiveInput, already running with a system
@@ -447,6 +502,14 @@ resident_main(){
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
    light_state;battery_state
+   if low_battery;then
+    echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen limit=$lb_limit"
+    plog_event "LOW_BATTERY_SHUTDOWN battery=$battery_seen limit=$lb_limit state=$mode"
+    printf '%s\n' "$battery_seen" > "$base/resident-v197-lowbattery"
+    [ "$mode" != foreground ] || foreground_leave || :
+    return 0
+   fi
+   plog_tick
    [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; }
    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }

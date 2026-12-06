@@ -97,6 +97,8 @@ cleanup(){
  code=$?;trap - EXIT
  unprotect_host
  httpdns_unblock
+ # Persistent event log (resident-loop.sh): where and how the session ended.
+ [ -e "$base/resident-v197/eventlog-disabled" ] || { echo "$(date '+%m-%d %H:%M:%S') SESSION_END code=$code up=$(awk '{print int($1)}' /proc/uptime) last=$(grep -E '^(RESIDENT|HOST)_' "$log" 2>/dev/null | tail -n 1 | cut -c1-120)" >> "$base/resident-v197-events.log";sync; } 2>/dev/null || :
  printf 'state=stopped\nexit=%s\n' "$code" > "$public.new";mv "$public.new" "$public"
  rm -f "$lock/owner";rmdir "$lock" 2>/dev/null || :
  exit "$code"
@@ -110,6 +112,7 @@ done
 rm -f "$base/resident-v197-shutdown-request"
 printf 'state=starting\n' > "$public.new";mv "$public.new" "$public"
 started_uptime=$(awk '{print $1}' /proc/uptime)
+[ -e "$base/resident-v197/eventlog-disabled" ] || { echo "$(date '+%m-%d %H:%M:%S') SESSION_START up=${started_uptime%.*} boot=$(cut -c1-8 /proc/sys/kernel/random/boot_id) battery=$(cat /sys/class/power_supply/battery/capacity 2>/dev/null)" >> "$base/resident-v197-events.log";sync; } 2>/dev/null || :
 write_state starting pending
 protect_host
 httpdns_block
