@@ -19,7 +19,9 @@ resident_state(){
  printf 'state=%s\nsince_uptime=%s\nboot_id=%s\nowner=%s\n' "$mode" "$since" "$(cat /proc/sys/kernel/random/boot_id)" "$$" > "$public_state.new"
  mv "$public_state.new" "$public_state"
  echo "RESIDENT_STATE state=$mode uptime=$since"
- plog_tick force
+ # Also called after resident_main, where set -e applies (run-native-weread-resident.sh):
+ # the event log must never end the session.
+ plog_tick force || :
 }
 # One-word request from a regular, unlinked, fixed-owner file; removed once read.
 take_request(){ # path owner_uid
@@ -210,7 +212,7 @@ battery_state(){
 # cleanly, in front or behind KOReader. Off with fast-v197/lowbattery-disabled.
 low_battery(){
  [ "$battery_on" = 1 ] && [ ! -e "$base/fast-v197/lowbattery-disabled" ] || return 1
- lb_limit=10;read -r lb_limit < "$base/fast-v197/lowbattery-percent" 2>/dev/null || :
+ lb_limit=10;read -r lb_limit 2>/dev/null < "$base/fast-v197/lowbattery-percent" || :
  case "$lb_limit" in [1-9]|[1-4][0-9]) :;; *) lb_limit=10;;esac
  set -- $battery_seen
  [ -n "${1:-}" ] && [ "${2:-}" = Discharging ] && [ "$1" -lt "$lb_limit" ]
@@ -237,7 +239,7 @@ plog_tick(){ # [force]
   ma=;while read -r k v rest;do [ "$k" = MemAvailable: ] && { ma=$v;break; };done < /proc/meminfo
   ss=;[ -r /sys/kernel/debug/suspend_stats ] && ss=$(head -n 2 /sys/kernel/debug/suspend_stats | tr -d ' ' | tr ':\n' '= ')
   wd=$(grep NATIVE_MEMORY_SAMPLE "$root/lab/native-resolution/memory.log" 2>/dev/null | tail -n 1 | sed 's/.*minimum_kib=/session_min_kib=/')
-  cur=;read -r cur < "$battery_dir/current_now" 2>/dev/null || :
+  cur=;read -r cur 2>/dev/null < "$battery_dir/current_now" || :
   echo "TICK up=$up state=$mode bat=${battery_seen:-?} current_ma=${cur:-?} avail_kib=${ma:-?} $wd ${ss:-suspend_stats=?}"
   tf="$root/lab/native-resolution/touch-forward.log"
   if [ -f "$tf" ];then
@@ -245,7 +247,7 @@ plog_tick(){ # [force]
    tail -c +$((plog_tf+1)) "$tf" | grep -E '^HOST_(IDLE|COVER|POWER|TOUCH_STUCK|PEN_CLOSED|TOUCH_FORWARD_CLOSED|RESIDENT_.*HOME|FORMA_KEY_EXIT)' | tail -n 20
    plog_tf=$sz
   fi
-  n=$(dmesg | grep -c 'lowmemorykiller')
+  n=$(dmesg | grep -c 'lowmemorykiller' || :);case "$n" in ''|*[!0-9]*) n=0;;esac
   if [ "$n" -lt "$plog_lmk" ];then plog_lmk=0;fi
   [ "$n" = "$plog_lmk" ] || dmesg | grep 'lowmemorykiller' | tail -n $((n-plog_lmk)) | tail -n 10 | sed 's/^/LMK /'
   plog_lmk=$n
@@ -265,7 +267,7 @@ plog_tick(){ # [force]
 # puts every core and the governor back as they were (run-resident-session.sh).
 eco_on=0;eco_state=full;eco_until=0;eco_keep=2
 case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ ! -e "$base/fast-v197/eco-enabled" ] || eco_on=1;;esac
-read -r eco_keep < "$base/fast-v197/eco-cpus" 2>/dev/null || :;case "$eco_keep" in 1|2) :;; *) eco_keep=2;;esac
+read -r eco_keep 2>/dev/null < "$base/fast-v197/eco-cpus" || :;case "$eco_keep" in 1|2) :;; *) eco_keep=2;;esac
 eco_cpus(){ # first-cpu-to-switch value
  c=$1;while [ "$c" -le 3 ];do [ ! -w "/sys/devices/system/cpu/cpu$c/online" ] || echo "$2" > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null || :;c=$((c+1));done
 }

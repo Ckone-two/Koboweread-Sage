@@ -451,7 +451,7 @@ if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
    next=' ';seen=' '
    for p in /proc/[0-9]*;do
     id=${p#/proc/}
-    read -r a < "$p/oom_score_adj" 2>/dev/null || continue
+    read -r a 2>/dev/null < "$p/oom_score_adj" || continue
     case "$known" in
      *" $id:A "*) k=A;;
      *" $id:P "*) k=P;;
