@@ -497,11 +497,23 @@ function WeReadLab:init()
             logger.info("WeReadLab197 autostart opening", why)
             self:openResident()
         end
+        local NetworkMgr = require("ui/network/manager")
         UIManager:scheduleIn(1, function()
-            local NetworkMgr = require("ui/network/manager")
             NetworkMgr:runWhenOnline(function() open("online") end)
         end)
-        UIManager:scheduleIn(25, function() open("timeout") end)
+        -- KOReader restoring the Wi-Fi by itself at start can take the place of
+        -- runWhenOnline's own connection, whose callback then never runs (12:25:
+        -- connected at +11 s, opened only at +25 s): also look every 2 s.
+        local waited = 0
+        local function poll()
+            if opened then return end
+            waited = waited + 2
+            local ok, connected = pcall(function() return NetworkMgr:isConnected() end)
+            if ok and connected then open("connected")
+            elseif waited >= 24 then open("timeout")
+            else UIManager:scheduleIn(2, poll) end
+        end
+        UIManager:scheduleIn(3, poll)
     end
 end
 -- KOReader stays in memory, stopped, while Android runs (no swap, 507 MB).
