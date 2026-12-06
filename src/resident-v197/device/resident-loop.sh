@@ -89,6 +89,7 @@ scan_log(){
  fi
  if grep -Fq "FATAL EXCEPTION IN SYSTEM PROCESS" "$rdir/log-chunk";then echo RESIDENT_SYSTEM_FATAL;return 117;fi
  if grep -q 'FATAL EXCEPTION' "$rdir/log-chunk";then echo RESIDENT_APP_FATAL_CONTINUING;fi
+ if [ "$eco_on" = 1 ] && grep -q 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/' "$rdir/log-chunk";then eco_full 60;fi
  if grep -q 'Displayed com.tencent.weread.eink/' "$rdir/log-chunk";then rm -f "$root/lab/weread-startup-service-grace" "$root/dev/socket/dnsproxyd.hold" "$marker_dir/weread-starting";trim_launcher;fi
  return 0
 }
@@ -252,6 +253,40 @@ plog_tick(){ # [force]
  # Not a pipe: the offsets above must stay set in this shell.
  plog_write < "$rdir/plog.tmp";rm -f "$rdir/plog.tmp"
 }
+# Eco mode (2026-12-06, P1 battery: 97% -> 47% in about 2 h of reading). The
+# session runs all four cores (the firmware keeps cpu1-3 off) at the
+# performance governor (1.8 GHz) from start to end. With fast-v197/eco-enabled
+# (Sage only, off by default while it is measured) the full speed is kept only
+# where it shows: for 30 s after Android comes to the front, 60 s after WeRead
+# or a book is opened (ActivityManager "START ... ReaderFragmentActivity") and
+# until WeRead's first screen; then the governor goes back to the one before
+# the session (interactive) and only fast-v197/eco-cpus cores (1 or 2,
+# default 2) stay on. Behind KOReader only cpu0 stays on. The session's end
+# puts every core and the governor back as they were (run-resident-session.sh).
+eco_on=0;eco_state=full;eco_until=0;eco_keep=2
+case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ ! -e "$base/fast-v197/eco-enabled" ] || eco_on=1;;esac
+read -r eco_keep < "$base/fast-v197/eco-cpus" 2>/dev/null || :;case "$eco_keep" in 1|2) :;; *) eco_keep=2;;esac
+eco_cpus(){ # first-cpu-to-switch value
+ c=$1;while [ "$c" -le 3 ];do [ ! -w "/sys/devices/system/cpu/cpu$c/online" ] || echo "$2" > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null || :;c=$((c+1));done
+}
+eco_full(){ # seconds
+ [ "$eco_on" = 1 ] || return 0
+ up=$(awk '{print int($1)}' /proc/uptime);[ "$((up+$1))" -le "$eco_until" ] || eco_until=$((up+$1))
+ [ "$eco_state" != full ] || return 0
+ eco_cpus 1 1;[ ! -w "$gov" ] || echo performance > "$gov"
+ eco_state=full;echo "RESIDENT_ECO state=full seconds=$1 online=$(cat /sys/devices/system/cpu/online)"
+}
+eco_tick(){
+ [ "$eco_on" = 1 ] && [ "$mode" = foreground ] && [ "$eco_state" = full ] && [ ! -e "$marker_dir/weread-starting" ] || return 0
+ [ "$(awk '{print int($1)}' /proc/uptime)" -ge "$eco_until" ] || return 0
+ [ ! -w "$gov" ] || echo "${KOBO_RESIDENT_GOVERNOR:-interactive}" > "$gov"
+ eco_cpus "$eco_keep" 0
+ eco_state=reading;echo "RESIDENT_ECO state=reading online=$(cat /sys/devices/system/cpu/online) governor=$(cat "$gov" 2>/dev/null)"
+}
+eco_background(){
+ [ "$eco_on" = 1 ] || return 0
+ eco_cpus 1 0;eco_state=background;echo "RESIDENT_ECO state=background online=$(cat /sys/devices/system/cpu/online)"
+}
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
 open_tuning(){ awk '{print $1}' /proc/uptime > "$marker_dir/open-tuning.new";chmod 0644 "$marker_dir/open-tuning.new";mv "$marker_dir/open-tuning.new" "$marker_dir/open-tuning";echo RESIDENT_OPEN_TUNING; }
@@ -294,6 +329,7 @@ foreground_enter(){
  rm -f "$suspend_request" "$root/lab/resident-page-wipe"
  android_thaw
  if [ -n "${KOBO_RESIDENT_GOVERNOR:-}" ] && [ -w "$gov" ];then echo performance > "$gov";fi
+ if [ "$eco_on" = 1 ];then eco_state=background;eco_full 30;fi
  "$base/resident-v197/resident-sched" normal
  rm -f "$root/lab/interactive-session-finish" "$root/lab/interactive-refresh-request" "$root/lab/interactive-screenshot-request"
  KOBO_SNAPSHOT_DIR="$base/snapshot" KOBO_PAGE_WIPE=$page_wipe "$root/lab/native-resolution/live-display" 43260 "$display_profile" > "$root/lab/native-resolution/live-display.log" 2>&1 &
@@ -361,6 +397,7 @@ background_enter(){
  if [ -n "${KOBO_RESIDENT_GOVERNOR:-}" ] && [ -w "$gov" ];then echo "$KOBO_RESIDENT_GOVERNOR" > "$gov";fi
  sync
  android_freeze
+ eco_background
  # Idle, a short power press or the closed sleep cover (2026-12-06): KOReader
  # suspends at once and brings Android back on wake. The reason goes along:
  # an idle timeout does not suspend on a charger, the other two do.
@@ -386,6 +423,7 @@ helper_request(){
 }
 open_weread(){
  if [ -n "$launch_pid" ] && kill -0 "$launch_pid" 2>/dev/null;then echo RESIDENT_OPEN_ALREADY_RUNNING;return 0;fi
+ eco_full 60
  # First opening of a residency: the verified launch path (identity cache, PMS
  # signer/UID, process registry). Later openings start directly from the launcher.
  printf 'Finite initial DB service grace\n' > "$root/lab/weread-startup-service-grace";chmod 0400 "$root/lab/weread-startup-service-grace"
@@ -513,6 +551,7 @@ resident_main(){
     return 0
    fi
    plog_tick
+   eco_tick
    [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; }
    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }
