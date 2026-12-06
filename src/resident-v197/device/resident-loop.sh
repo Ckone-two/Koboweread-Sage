@@ -363,8 +363,9 @@ background_enter(){
  # suspends at once and brings Android back on wake. The reason goes along:
  # an idle timeout does not suspend on a charger, the other two do.
  case "${1:-}" in reason=idle-suspend|reason=power-suspend|reason=cover-suspend)
-  printf '%s %s\n' "$$" "${1#reason=}" > "$suspend_request.new" && mv "$suspend_request.new" "$suspend_request"
-  echo "RESIDENT_IDLE_SUSPEND_HANDOFF reason=${1#reason=}";;
+  why=${1#reason=};why=${why%-suspend}
+  printf '%s %s\n' "$$" "$why" > "$suspend_request.new" && mv "$suspend_request.new" "$suspend_request"
+  echo "RESIDENT_IDLE_SUSPEND_HANDOFF reason=$why";;
  esac
  resident_state background
 }
