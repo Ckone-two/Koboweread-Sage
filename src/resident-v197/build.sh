@@ -63,6 +63,13 @@ grep -q 351105bda1ac58bc037c2d604982635a24018eb0f9b9964abeb5b84647565f1c "$t/fw/
 # same 20 native libraries, different channel bytes. Same package and signer.
 perl -0pi -e 's/(private static final String WEREAD_SHA="[0-9a-f]{64}";)/$1\n private static boolean wereadDigestOk(String d){return WEREAD_SHA.equals(d)||"fae543b19c935024d5f51ac0d42df00bc6ebb5de2fc197b51bb3131e3b16707d".equals(d);}/; s/!WEREAD_SHA\.equals\(digest\(path\)\)/!wereadDigestOk(digest(path))/; s/!WEREAD_SHA\.equals\(source\)/!wereadDigestOk(source)/' "$t/fw/source/InstallProbe.java"
 [ "$(grep -c wereadDigestOk "$t/fw/source/InstallProbe.java")" = 3 ]
+# Kobo Sage (2026-12-06): with the Wi-Fi off the host network snapshot says
+# connected=0, the connectivity self-check before the launch threw
+# "Actual host network query contract" and WeRead never opened offline
+# (RESIDENT_WEREAD_LAUNCH_FAILED). Keep the check, log it, and launch anyway:
+# WeRead reads downloaded books without a network.
+perl -0pi -e 's/if\(HostDefaultConnectivityService\.enabled\(\)\)HostDefaultConnectivityService\.verifyQueries\(context\);/if(HostDefaultConnectivityService.enabled()){try{HostDefaultConnectivityService.verifyQueries(context);}catch(AssertionError offline){System.out.println("ANDROID_HOST_NETWORK_OFFLINE_LAUNCH "+offline.getMessage());}}/' "$t/fw/source/InstallProbe.java"
+[ "$(grep -c ANDROID_HOST_NETWORK_OFFLINE_LAUNCH "$t/fw/source/InstallProbe.java")" = 1 ]
 # The 1.9.7 launcher is no longer persistent (2026-11-08, ended while WeRead is
 # on screen): framework/ActivityLauncher.java accepts a system package without
 # FLAG_PERSISTENT and lets systemReady start it once, for HOME (2026-11-10).
