@@ -37,6 +37,11 @@ Kobo Sage（Koboweread-Sage）
     all      笔的数据全部当手指（悬停也算；适合没有手写笔的 Sage）
     ignore   笔的数据全部忽略（旧行为）
 - 双键按住 2 秒后松手可回到 Android 启动器；启动器里“返回 KOReader”或按电源键回到 KOReader。
+- 前光（亮度和色温）：
+    在屏幕右边缘（靠翻页键一侧）从边上开始上下滑调亮度，左边缘上下滑调色温（往上更亮、更暖）；
+    在边缘点按、横滑或按住不动照常交给微信读书。
+    启动器主页也有“亮度”“色温”两个滑块和 −/＋ 键。回到 KOReader 时前光值会同步过去。
+    关闭边缘滑动：建 resident-v197/edgelight-disabled（只关色温：edgewarmth-disabled）。
 
 从 Kobo 主页直接打开（推荐的日常入口）
 需要先装好 NickelMenu（https://github.com/pgaskin/NickelMenu），并且已经按上面的步骤装好微信读书。
