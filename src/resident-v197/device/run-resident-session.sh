@@ -422,33 +422,52 @@ fi
 # helper) and the host bridge and touch helpers are lowered to -800: apps (WeRead, launcher) stay at 500 and go first, while
 # KOReader, dropbear and Nickel (-1000) are still the last. Only ever lowered to -800,
 # never raised. Off with fast/sysprotect-disabled.
+# 2026-12-06 (P1 battery): the loop forked cat, readlink, awk and tr for every
+# process on every pass, about 100 forks a second: most of the session's CPU
+# while reading (power bench: 15-17 % busy). Now each process is classified
+# once, on the pass after it was first seen (a zygote child takes its uid and
+# name only after the fork); after that a pass only reads oom_score_adj with
+# the shell's own read. Classes: A app (uid >= 10000 in the image), P protected
+# (as before), O other.
+sysprot_kind(){ # /proc/PID -> A|P|O
+ if [ "$(readlink "$1/root" 2>/dev/null)" = "$root" ];then
+  u=$(awk '/^Uid:/ {print $2;exit}' "$1/status" 2>/dev/null)
+  [ "$u" -ge 10000 ] 2>/dev/null && { echo A;return; }
+  case "$(cat "$1/comm" 2>/dev/null)" in surfaceflinger|servicemanager) echo P;return;;esac
+  [ "$u" = 1000 ] && { echo P;return; }
+  # The input helper (touch and page keys into Android, 22 MB at 500): without it
+  # the reader no longer takes input. Seen at 500 on the first run (2026-12-05).
+  case "$(tr '\0' ' ' < "$1/cmdline" 2>/dev/null)" in *" WeReadInteractiveInput "*) echo P;return;;esac
+ else
+  p=$1
+  case "$(readlink "$p/exe" 2>/dev/null)" in "$root"/lab/native-resolution/live-display|"$root"/lab/native-resolution/touch-forward|"$res"/live-display-resident|"$res"/touch-forward-resident|"$fast"/sage-native/live-display-resident|"$fast"/sage-native/touch-forward-resident) echo P;return;; esac
+ fi
+ echo O
+}
 if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
  (
+  known=' ';seen_last=' '
   while :;do
+   next=' ';seen=' '
    for p in /proc/[0-9]*;do
-    a=$(cat "$p/oom_score_adj" 2>/dev/null) || continue
-    # Apps (uid >= 10000) start with the broker's -800: lift them to 500 until
-    # ActivityManager sets theirs (0 for the one in front, more for the others).
-    if [ "$a" -lt 0 ] 2>/dev/null && [ "$(readlink "$p/root" 2>/dev/null)" = "$root" ] &&
-       [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" -ge 10000 ] 2>/dev/null;then
-     echo 500 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT_APP pid=${p#/proc/} comm=$(cat "$p/comm" 2>/dev/null) from=$a"
-     continue
+    id=${p#/proc/}
+    read -r a < "$p/oom_score_adj" 2>/dev/null || continue
+    case "$known" in
+     *" $id:A "*) k=A;;
+     *" $id:P "*) k=P;;
+     *" $id:O "*) k=O;;
+     *) case "$seen_last" in *" $id "*) k=$(sysprot_kind "$p");; *) seen="$seen$id ";continue;;esac;;
+    esac
+    next="$next$id:$k "
+    # Apps start with the broker's -800: lift them to 500 until ActivityManager
+    # sets theirs (0 for the one in front, more for the others).
+    if [ "$k" = A ] && [ "$a" -lt 0 ];then
+     echo 500 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT_APP pid=$id comm=$(cat "$p/comm" 2>/dev/null) from=$a"
+    elif [ "$k" = P ] && [ "$a" -gt -800 ];then
+     echo -800 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT pid=$id comm=$(cat "$p/comm" 2>/dev/null) from=$a"
     fi
-    [ "$a" -gt -800 ] 2>/dev/null || continue
-    c=$(cat "$p/comm" 2>/dev/null) || continue
-    want=0
-    if [ "$(readlink "$p/root" 2>/dev/null)" = "$root" ];then
-     case "$c" in surfaceflinger|servicemanager) want=1;;
-      *) [ "$(awk '/^Uid:/ {print $2;exit}' "$p/status" 2>/dev/null)" = 1000 ] && want=1
-       # The input helper (touch and page keys into Android, 22 MB at 500): without it
-       # the reader no longer takes input. Seen at 500 on the first run (2026-12-05).
-       case "$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)" in *" WeReadInteractiveInput "*) want=1;; esac;;
-     esac
-    else
-     case "$(readlink "$p/exe" 2>/dev/null)" in "$root"/lab/native-resolution/live-display|"$root"/lab/native-resolution/touch-forward|"$res"/live-display-resident|"$res"/touch-forward-resident|"$fast"/sage-native/live-display-resident|"$fast"/sage-native/touch-forward-resident) want=1;; esac
-    fi
-    [ "$want" = 1 ] && echo -800 > "$p/oom_score_adj" 2>/dev/null && echo "FAST_SYSPROTECT pid=${p#/proc/} comm=$c from=$a"
    done
+   known=$next;seen_last=$seen
    sleep 3
   done
  ) &
