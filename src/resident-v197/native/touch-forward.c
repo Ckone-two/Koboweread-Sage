@@ -321,8 +321,14 @@ int main(int argc,char **argv){
       !button && !down && !hold.state && !edge.state && !physical_keys.pressed){
     next_power_check=tick+5;
     char status[32];
+#ifdef KOBO_PROFILE_HAS_SAGE
+    /* Kobo Sage (ricoh61x, KOReader's KoboCadmus battery_sysfs): neither path
+     * below exists there, so idle suspend never fired (2026-12-05, M5 4). */
+    FILE *battery=fopen("/sys/class/power_supply/battery/status","r");
+#else
     FILE *battery=fopen("/sys/class/power_supply/bd71827_bat/status","r");
     if(!battery)battery=fopen("/sys/class/power_supply/mc13892_bat/status","r");
+#endif
     if(battery){
      int discharging=fgets(status,sizeof(status),battery) && !strcmp(status,"Discharging\n");
      fclose(battery);
