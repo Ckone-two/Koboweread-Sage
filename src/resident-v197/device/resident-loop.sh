@@ -186,6 +186,22 @@ light_set(){ # <white>-<warmth>
  echo "$lk" > "$light_warm" 2>/dev/null || echo "RESIDENT_LIGHT_WRITE_FAILED warmth=$lk"
  echo "RESIDENT_LIGHT white=$lw warmth=$lk";light_seen=;light_state
 }
+# Battery for the launcher (Kobo Sage, 2026-12-05): Android here has no
+# battery service of its own, so its home page shows what the host reads from
+# KOReader's battery_sysfs (KoboCadmus). $marker_dir/battery is rewritten only
+# when level or status changed.
+battery_dir=/sys/class/power_supply/battery
+battery_on=0;battery_seen=
+case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ -r "$battery_dir/capacity" ] && battery_on=1;;esac
+battery_state(){
+ [ "$battery_on" = 1 ] || return 0
+ bc=;bs=;read -r bc < "$battery_dir/capacity" || :;read -r bs < "$battery_dir/status" || :
+ case "$bc" in ''|*[!0-9]*) return 0;;esac
+ bs=$(printf '%s' "$bs" | tr -cd 'A-Za-z ')
+ [ "$bc $bs" != "$battery_seen" ] || return 0
+ battery_seen="$bc $bs"
+ printf 'capacity %s\nstatus %s\n' "$bc" "$bs" > "$marker_dir/battery.new" && chmod 0644 "$marker_dir/battery.new" && mv "$marker_dir/battery.new" "$marker_dir/battery"
+}
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
 open_tuning(){ awk '{print $1}' /proc/uptime > "$marker_dir/open-tuning.new";chmod 0644 "$marker_dir/open-tuning.new";mv "$marker_dir/open-tuning.new" "$marker_dir/open-tuning";echo RESIDENT_OPEN_TUNING; }
@@ -362,6 +378,7 @@ resident_main(){
  page_wipe=0;[ ! -e "$base/fast-v197/page-wipe-enabled" ] || page_wipe=1
  tune_state "$marker_dir/tuning";cp "$marker_dir/tuning" "$marker_dir/tuning-start"
  rm -f "$marker_dir/frontlight";light_seen=;light_state
+ rm -f "$marker_dir/battery";battery_seen=;battery_state
  # Background quiet mode: while KOReader is on screen the loop wakes every
  # 10 s instead of every 1 s (each tick forks a sleep; together with the
  # memory watchdog and launch-resident.sh the polling cost ~5% of the CPU).
@@ -429,7 +446,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
-   light_state
+   light_state;battery_state
    [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; }
    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }

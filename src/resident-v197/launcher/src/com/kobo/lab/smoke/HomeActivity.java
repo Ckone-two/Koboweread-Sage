@@ -68,6 +68,7 @@ public final class HomeActivity extends Activity {
   screen.addView(root);
   text(root,"微信读书",32,0);
   status=text(root,"",20,16);
+  battery=text(root,"",18,8);battery.setTextColor(0xFF333333);batteryShown=null;
   openButton=button(root,"打开微信读书",new View.OnClickListener(){public void onClick(View v){openWeRead();}});
   lightRows(root);
   button(root,"阅读优化",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
@@ -86,7 +87,7 @@ public final class HomeActivity extends Activity {
    ready&&"2".equals(destination)?"返回书架":"打开微信读书");
   openButton.setEnabled(!starting&&!openPending);
   accelerationStatus.setText(accelerationText(readTuning(TUNING)));
-  lightRefresh();
+  lightRefresh();batteryRefresh();
   handler.removeCallbacks(startupStatus);
   if(starting&&homeResumed)handler.postDelayed(startupStatus,1000);
  }
@@ -176,6 +177,24 @@ public final class HomeActivity extends Activity {
   for(int i=0;i<2;i++){int v=lightRead(cur,i==0?"white":"warmth",LIGHT_MAX[i]);if(v<0)continue;lightWant[i]=v;lightBars[i].setProgress(v);lightValues[i].setText(lightText(i,v));}
   lightSent=lightWant[0]+"-"+lightWant[1];
  }
+ // Battery (Kobo Sage, 2026-12-05): the host keeps BATTERY current (level and
+ // status from the Kobo's own battery); refreshed on return and every 30 s
+ // while the home page is shown. No file (not a Sage): no line.
+ private static final File BATTERY=new File("/data/local/tmp/kobo-resident/battery");
+ private TextView battery;private String batteryShown;
+ private void batteryRefresh(){
+  if(battery==null)return;
+  Map<String,String> b=readTuning(BATTERY);
+  String text="";
+  if(b!=null&&b.get("capacity")!=null){
+   String s=b.get("status")==null?"":b.get("status");
+   text="电量 "+b.get("capacity")+"%"+("Charging".equals(s)?"，充电中":"Full".equals(s)?"，已充满":"Not charging".equals(s)?"，已接电源":"");
+  }
+  if(!text.equals(batteryShown)){batteryShown=text;battery.setText(text);battery.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);}
+  handler.removeCallbacks(batteryTick);
+  if(homeResumed&&!tuningShown)handler.postDelayed(batteryTick,30000);
+ }
+ private final Runnable batteryTick=new Runnable(){public void run(){if(homeResumed&&!tuningShown)batteryRefresh();}};
  private void lightSend(){handler.removeCallbacks(lightSender);handler.post(lightSender);}
  private final Runnable lightSender=new Runnable(){public void run(){
   String w=lightWant[0]+"-"+lightWant[1];
