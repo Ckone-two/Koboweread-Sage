@@ -498,8 +498,35 @@ function WeReadLab:init()
             self:openResident()
         end
         local NetworkMgr = require("ui/network/manager")
+        -- 2026-12-06: with the Wi-Fi off and KOReader set to ask, KOReader's own
+        -- prompt gave no sign after "Cancel" and WeRead opened only 25 s later.
+        -- Ask here instead: "离线打开" opens at once (downloaded books read offline).
+        local asking = false
         UIManager:scheduleIn(1, function()
-            NetworkMgr:runWhenOnline(function() open("online") end)
+            if opened then return end
+            local action = G_reader_settings:readSetting("wifi_enable_action") or "prompt"
+            local ok, wifi_on = pcall(function() return NetworkMgr:isWifiOn() end)
+            if action == "prompt" and ok and not wifi_on then
+                asking = true
+                local ConfirmBox = require("ui/widget/confirmbox")
+                UIManager:show(ConfirmBox:new{
+                    text = "要打开 Wi-Fi 吗？\n\n不打开也可以离线阅读已下载的书。",
+                    ok_text = "打开 Wi-Fi",
+                    cancel_text = "离线打开",
+                    dismissable = false,
+                    ok_callback = function()
+                        asking = false
+                        logger.info("WeReadLab197 autostart turning the Wi-Fi on")
+                        NetworkMgr:toggleWifiOn(function() open("online") end)
+                    end,
+                    cancel_callback = function()
+                        asking = false
+                        open("offline")
+                    end,
+                })
+            else
+                NetworkMgr:runWhenOnline(function() open("online") end)
+            end
         end)
         -- KOReader restoring the Wi-Fi by itself at start can take the place of
         -- runWhenOnline's own connection, whose callback then never runs (12:25:
@@ -507,6 +534,8 @@ function WeReadLab:init()
         local waited = 0
         local function poll()
             if opened then return end
+            -- No fallback while the Wi-Fi question waits for an answer.
+            if asking then UIManager:scheduleIn(2, poll) return end
             waited = waited + 2
             local ok, connected = pcall(function() return NetworkMgr:isConnected() end)
             if ok and connected then open("connected")
