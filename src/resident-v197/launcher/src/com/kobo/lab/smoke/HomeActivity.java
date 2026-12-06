@@ -9,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -68,6 +69,7 @@ public final class HomeActivity extends Activity {
   text(root,"微信读书",32,0);
   status=text(root,"",20,16);
   openButton=button(root,"打开微信读书",new View.OnClickListener(){public void onClick(View v){openWeRead();}});
+  lightRows(root);
   button(root,"阅读优化",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
   accelerationStatus=text(root,"",18,20);
   button(root,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
@@ -84,6 +86,7 @@ public final class HomeActivity extends Activity {
    ready&&"2".equals(destination)?"返回书架":"打开微信读书");
   openButton.setEnabled(!starting&&!openPending);
   accelerationStatus.setText(accelerationText(readTuning(TUNING)));
+  lightRefresh();
   handler.removeCallbacks(startupStatus);
   if(starting&&homeResumed)handler.postDelayed(startupStatus,1000);
  }
@@ -104,6 +107,87 @@ public final class HomeActivity extends Activity {
   if("missing".equals(state))return failed?"上次编译未完成，可重新编译":"尚未编译加速文件";
   return "加速状态暂不可用";
  }
+ // Frontlight (Kobo Sage, 2026-12-05, M5 5): brightness 0-100 and warmth 0-10
+ // (higher = warmer) on the home page. The host writes the current hardware
+ // values to FRONTLIGHT (only where it can set them, so no file: no bars) and
+ // takes "light-<white>-<warmth>" requests: the bar's value is sent when the
+ // finger is lifted, - / + step at once. Only the latest wanted value is sent.
+ private static final File FRONTLIGHT=new File("/data/local/tmp/kobo-resident/frontlight");
+ private static final int[] LIGHT_MAX={100,10};
+ private static final String[] LIGHT_NAMES={"亮度","色温"};
+ private final int[] lightWant={-1,-1};
+ private String lightSent;
+ private final SeekBar[] lightBars=new SeekBar[2];
+ private final TextView[] lightValues=new TextView[2];
+ private static int lightRead(Map<String,String> m,String key,int max){
+  try{int v=Integer.parseInt(m.get(key).trim());return v<0?0:v>max?max:v;}catch(Exception error){return -1;}
+ }
+ private String lightText(int i,int v){
+  if(i==0)return v==0?"关":v+"";
+  return v==0?"冷":v==LIGHT_MAX[1]?"最暖":v+"";
+ }
+ private TextView lightStep(LinearLayout row,String label,final int i,final int delta){
+  final TextView b=new TextView(this);b.setText(label);b.setTextSize(26);b.setGravity(Gravity.CENTER);b.setPadding(0,8,0,8);look(b,false);
+  b.setClickable(true);b.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+   if(lightWant[i]<0)return;
+   // Brightness: steps of 1 up to 10 (low light matters most at night), then 5.
+   int w=lightWant[i],n;
+   if(i==1||(delta>0?w<10:w<=10))n=w+delta;
+   else n=delta>0?(w/5+1)*5:((w+4)/5-1)*5;
+   if(n<0)n=0;if(n>LIGHT_MAX[i])n=LIGHT_MAX[i];
+   lightWant[i]=n;lightBars[i].setProgress(n);lightValues[i].setText(lightText(i,n));lightSend();
+  }});
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(140,LinearLayout.LayoutParams.WRAP_CONTENT);row.addView(b,p);return b;
+ }
+ private void lightRows(LinearLayout root){
+  java.util.Arrays.fill(lightBars,null);java.util.Arrays.fill(lightValues,null);
+  Map<String,String> cur=readTuning(FRONTLIGHT);if(cur==null)return;
+  lightWant[0]=lightRead(cur,"white",LIGHT_MAX[0]);lightWant[1]=lightRead(cur,"warmth",LIGHT_MAX[1]);
+  if(lightWant[0]<0||lightWant[1]<0)return;
+  lightSent=lightWant[0]+"-"+lightWant[1];
+  for(int i=0;i<2;i++){final int k=i;
+   LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setPadding(0,i==0?36:20,0,8);
+   TextView name=new TextView(this);name.setText(LIGHT_NAMES[i]);name.setTextSize(20);name.setTextColor(Color.BLACK);
+   head.addView(name,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+   lightValues[i]=new TextView(this);lightValues[i].setTextSize(20);lightValues[i].setTextColor(Color.BLACK);lightValues[i].setText(lightText(i,lightWant[i]));
+   head.addView(lightValues[i]);root.addView(head);
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);
+   lightStep(row,"−",i,-1);
+   SeekBar bar=new SeekBar(this);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);bar.setPadding(48,40,48,40);
+   android.content.res.ColorStateList black=android.content.res.ColorStateList.valueOf(Color.BLACK);
+   bar.setProgressTintList(black);bar.setThumbTintList(black);bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.GRAY));
+   bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+    public void onProgressChanged(SeekBar b,int v,boolean user){if(user){lightWant[k]=v;lightValues[k].setText(lightText(k,v));}}
+    public void onStartTrackingTouch(SeekBar b){}
+    public void onStopTrackingTouch(SeekBar b){lightWant[k]=b.getProgress();lightValues[k].setText(lightText(k,lightWant[k]));lightSend();}
+   });
+   lightBars[i]=bar;row.addView(bar,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+   lightStep(row,"＋",i,1);
+   root.addView(row);
+  }
+  text(root,"也可以在屏幕右边缘上下滑调亮度，左边缘上下滑调色温。",15,8).setTextColor(0xFF333333);
+ }
+ // Back on the home page: show what the hardware has now (edge swipes, KOReader).
+ private void lightRefresh(){
+  if(lightBars[0]==null)return;
+  // A value still on its way to the host is not overwritten by the old one.
+  if(!(lightWant[0]+"-"+lightWant[1]).equals(lightSent)||new File(getFilesDir(),"resident-request").exists())return;
+  Map<String,String> cur=readTuning(FRONTLIGHT);if(cur==null)return;
+  for(int i=0;i<2;i++){int v=lightRead(cur,i==0?"white":"warmth",LIGHT_MAX[i]);if(v<0)continue;lightWant[i]=v;lightBars[i].setProgress(v);lightValues[i].setText(lightText(i,v));}
+  lightSent=lightWant[0]+"-"+lightWant[1];
+ }
+ private void lightSend(){handler.removeCallbacks(lightSender);handler.post(lightSender);}
+ private final Runnable lightSender=new Runnable(){public void run(){
+  String w=lightWant[0]+"-"+lightWant[1];
+  if(w.equals(lightSent)||lightWant[0]<0||lightWant[1]<0)return;
+  File dir=getFilesDir(),pending=new File(dir,"resident-request.pending"),done=new File(dir,"resident-request");
+  if(done.exists()){handler.postDelayed(this,300);return;}
+  try{
+   try(FileOutputStream out=new FileOutputStream(pending)){out.write(("light-"+w+"\n").getBytes("UTF-8"));}
+   if(!pending.renameTo(done))throw new java.io.IOException("rename failed");
+   lightSent=w;System.out.println("APK_RESIDENT_REQUEST kind=light-"+w);
+  }catch(Exception error){pending.delete();if(status!=null)status.setText("无法调节前光："+error.getMessage());}
+ }};
  // 阅读优化 (2026-11-11, docs/1.9.7版本.md "启动器：阅读优化"): WeRead tuning
  // switches, display profile, restart and odex compile. The host keeps the
  // current settings in TUNING (and what this session started with in

@@ -18,9 +18,19 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
+#ifdef KOBO_PROFILE_HAS_SAGE
+/* Kobo Sage (2026-12-05): the sizes below are for a full-resolution screen
+ * (Libra 2 native, Sage native 1440x1920, KOBO_EXIT_HOLD_SCALE 2). The Sage's
+ * 720x960 set (scale 1) has half the pixels per mm: the span of 1200 was more
+ * than its 960 lines, so the full range could not be reached in one swipe. */
+#define EDGE_WIDTH (38*KOBO_EXIT_HOLD_SCALE)
+#define EDGE_SLOP (20*KOBO_EXIT_HOLD_SCALE)
+#define EDGE_SPAN (600*KOBO_EXIT_HOLD_SCALE)
+#else
 #define EDGE_WIDTH 76
 #define EDGE_SLOP 40
 #define EDGE_SPAN 1200
+#endif
 #define EDGE_HOLD 0.4
 #define EDGE_WRITE_INTERVAL 0.05
 #define EDGE_SWITCHES "/mnt/onboard/.adds/kobo-android-lab/resident-v197/"
@@ -42,6 +52,12 @@ static void edge_init(struct edge_light *e,int enabled){
  if(!access("/sys/class/backlight/mxc_msp430.0/brightness",W_OK)){e->path[0]="/sys/class/backlight/mxc_msp430.0/brightness";e->max[0]=100;}
  if(access(EDGE_SWITCHES "edgewarmth-disabled",F_OK))
   for(unsigned i=0;i<3;i++)if(!access(mixers[i],W_OK)){e->path[1]=mixers[i];e->max[1]=10;e->inverted[1]=1;break;}
+#ifdef KOBO_PROFILE_HAS_SAGE
+ /* The Sage's AW99703 counts the other way from the Libra 2's (KOReader's
+  * KoboCadmus: nl_inverted = false, higher is warmer): swiping up on the
+  * warmth edge made the light cooler. */
+ e->inverted[1]=0;
+#endif
 }
 /* User level (more light, warmer = higher) from the device value and back. */
 static int edge_level(const struct edge_light *e,int side){

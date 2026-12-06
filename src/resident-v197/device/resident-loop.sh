@@ -160,6 +160,32 @@ tune_set(){ # yynyy...-t[-seconds]
  fi
  sync;tune_state "$marker_dir/tuning"
 }
+# Frontlight from the launcher (Kobo Sage, 2026-12-05, M5 5): brightness and
+# warmth bars on its home page send light-<white 0-100>-<warmth 0-10>; the host
+# writes KOReader's own sysfs files (KoboCadmus: msp430 brightness, AW99703
+# color, higher = warmer) and keeps $marker_dir/frontlight current for the
+# launcher, rewritten only when the hardware changed (edge swipes, KOReader).
+# The plugin takes the hardware values over when KOReader is back.
+light_white=/sys/class/backlight/mxc_msp430.0/brightness
+light_warm=/sys/class/leds/aw99703-bl_FL1/color
+light_on=0;light_seen=
+case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ -w "$light_white" ] && [ -w "$light_warm" ] && light_on=1;;esac
+light_state(){
+ [ "$light_on" = 1 ] || return 0
+ lw=;lk=;read -r lw < "$light_white" || :;read -r lk < "$light_warm" || :
+ [ "$lw $lk" != "$light_seen" ] || return 0
+ light_seen="$lw $lk"
+ printf 'white %s\nwarmth %s\n' "$lw" "$lk" > "$marker_dir/frontlight.new" && chmod 0644 "$marker_dir/frontlight.new" && mv "$marker_dir/frontlight.new" "$marker_dir/frontlight"
+}
+light_set(){ # <white>-<warmth>
+ lw=${1%%-*};lk=${1#*-}
+ case "$1" in *-*-*|-*|*-) lw=x;; *-*) :;; *) lw=x;;esac
+ case "$lw$lk" in ''|*[!0-9]*) echo "RESIDENT_LIGHT_REJECTED $1";return 0;;esac
+ if [ "$light_on" != 1 ] || [ "${#lw}" -gt 3 ] || [ "${#lk}" -gt 2 ] || [ "$lw" -gt 100 ] || [ "$lk" -gt 10 ];then echo "RESIDENT_LIGHT_REJECTED $1";return 0;fi
+ echo "$lw" > "$light_white" 2>/dev/null || echo "RESIDENT_LIGHT_WRITE_FAILED white=$lw"
+ echo "$lk" > "$light_warm" 2>/dev/null || echo "RESIDENT_LIGHT_WRITE_FAILED warmth=$lk"
+ echo "RESIDENT_LIGHT white=$lw warmth=$lk";light_seen=;light_state
+}
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
 open_tuning(){ awk '{print $1}' /proc/uptime > "$marker_dir/open-tuning.new";chmod 0644 "$marker_dir/open-tuning.new";mv "$marker_dir/open-tuning.new" "$marker_dir/open-tuning";echo RESIDENT_OPEN_TUNING; }
@@ -335,6 +361,7 @@ resident_main(){
  idle_seconds=$(idle_timeout);[ ! -e "$base/fast-v197/idle-suspend-disabled" ] || idle_seconds=0
  page_wipe=0;[ ! -e "$base/fast-v197/page-wipe-enabled" ] || page_wipe=1
  tune_state "$marker_dir/tuning";cp "$marker_dir/tuning" "$marker_dir/tuning-start"
+ rm -f "$marker_dir/frontlight";light_seen=;light_state
  # Background quiet mode: while KOReader is on screen the loop wakes every
  # 10 s instead of every 1 s (each tick forks a sleep; together with the
  # memory watchdog and launch-resident.sh the polling cost ~5% of the CPU).
@@ -394,6 +421,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
+   light_state
    [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; }
    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }
@@ -404,6 +432,7 @@ resident_main(){
   if [ -e "$base/resident-v197-shutdown-request" ];then rm -f "$base/resident-v197-shutdown-request";host_word=shutdown;fi
   case "$app_word" in
    set-*) tune_set "${app_word#set-}";app_word=;;
+   light-*) light_set "${app_word#light-}";app_word=;;
    restart|compile) relaunch_start "$app_word" && app_word=shutdown || app_word=;;
   esac
   if [ "$host_word" = shutdown ] || [ "$app_word" = shutdown ];then
