@@ -86,7 +86,13 @@ function WeReadLab:suspendIfRequested()
     local state = read(base .. "resident-v197-state") or ""
     local owner, reason = request:match("^(%d+) (%a+)\n$")
     if not owner then owner, reason = request:match("^(%d+)\n$"), "idle" end
-    if not owner or (reason ~= "idle" and reason ~= "power" and reason ~= "cover") then return end
+    if not owner or (reason ~= "idle" and reason ~= "power" and reason ~= "cover" and reason ~= "lowbattery") then return end
+    if reason == "lowbattery" then
+        if state:match("^state=background\n") and state:match("\nowner=(%d+)\n") == owner and controllerAlive() then
+            self:askLowBattery(true)
+        end
+        return
+    end
     if state:match("^state=background\n") and state:match("\nowner=(%d+)\n") == owner
         and controllerAlive() and (reason ~= "idle" or not Device:getPowerDevice():isCharging()) then
         logger.info("WeReadLab197 suspend", reason)
@@ -107,13 +113,16 @@ local function lowBatteryNotice()
     UIManager:show(InfoMessage:new { text = "电量低，已自动关闭 Android，避免没电时损坏阅读环境。\n\n请先充电。" })
     return true
 end
+-- Below the limit on battery: low, limit, level (as resident-loop.sh decides).
 local function batteryTooLow()
     local power = Device:getPowerDevice()
     if power:isCharging() or read(base .. "fast-v197/lowbattery-disabled") then return false end
     local limit = tonumber((read(base .. "fast-v197/lowbattery-percent") or ""):match("^(%d+)")) or 10
-    if limit < 1 or limit > 49 then limit = 10 end
-    return (power:getCapacity() or 100) < limit, limit
+    if limit < 4 or limit > 49 then limit = 10 end
+    local level = power:getCapacity() or 100
+    return level < limit, limit, level
 end
+local lowbattery_ack = base .. "resident-v197-lowbattery-ack"
 local function residentState()
     if not read(ctl) then return "none" end
     local p = io.popen("/bin/sh " .. ctl .. " status 2>/dev/null")
@@ -133,6 +142,54 @@ local function shutdownResident()
     local ok = os.execute("/bin/sh " .. ctl .. " shutdown 90 </dev/null >/dev/null 2>&1")
     logger.info("WeReadLab197 resident shutdown before quit", state, ok)
     UIManager:close(message)
+end
+-- Low battery (2026-12-06, the user's choice): reading on a plane or away from
+-- a charger must stay possible. Below the limit the user decides: close
+-- Android, or go on reading until 3 %, where it is closed without asking.
+-- handoff: resident-loop.sh brought KOReader to the front to ask; with no
+-- answer in 30 s Android is closed. Otherwise (opening it from KOReader)
+-- nothing happens without an answer. "Go on" leaves resident-v197-lowbattery-ack,
+-- which the loop removes on a charger or above the limit.
+function WeReadLab:askLowBattery(handoff, on_continue)
+    local ConfirmBox = require("ui/widget/confirmbox")
+    local _, limit, level = batteryTooLow()
+    local answered = false
+    local box
+    local function close_android()
+        shutdownResident()
+        UIManager:show(InfoMessage:new { text = "已关闭 Android。请尽快充电。", timeout = 5 })
+    end
+    local function go_on()
+        local f = io.open(lowbattery_ack, "w")
+        if f then f:write(tostring(level), "\n"); f:close() end
+        logger.info("WeReadLab197 low battery: go on reading", level)
+        if on_continue then on_continue() return end
+        writeSleepCover()
+        if os.execute("/bin/sh " .. ctl .. " foreground </dev/null >/dev/null 2>&1") == 0 then self:holdAwake(15) end
+    end
+    box = ConfirmBox:new {
+        text = "电量只剩 " .. tostring(level or "?") .. "%（低于 " .. limit .. "%）。\n\n"
+            .. "关闭 Android 可以避免没电时损坏阅读环境。继续阅读的话，电量降到 3% 时会自动关闭。"
+            .. (handoff and "\n\n30 秒内不选择，将自动关闭 Android。" or ""),
+        ok_text = "继续阅读",
+        cancel_text = handoff and "关闭 Android" or "取消",
+        dismissable = false,
+        ok_callback = function() answered = true; go_on() end,
+        cancel_callback = function()
+            answered = true
+            if handoff then close_android() end
+        end,
+    }
+    UIManager:show(box)
+    if handoff then
+        UIManager:scheduleIn(30, function()
+            if answered then return end
+            answered = true
+            UIManager:close(box)
+            logger.info("WeReadLab197 low battery: no answer, closing Android", level)
+            close_android()
+        end)
+    end
 end
 if not PluginShare.kobo_resident_v197_quit_wrapped then
     PluginShare.kobo_resident_v197_quit_wrapped = true
@@ -549,9 +606,13 @@ function WeReadLab:openResident(tuning)
     if not tuning then os.remove(base .. "resident-v197/tuning-once") end
     writeSleepCover()
     lowBatteryNotice()
-    local low, limit = batteryTooLow()
-    if low and residentState() == "none" and not controllerAlive() then
-        UIManager:show(InfoMessage:new { text = "电量低于 " .. limit .. "%，请先充电再打开微信读书。", timeout = 5 })
+    local low, _, level = batteryTooLow()
+    if low and level <= 3 then
+        UIManager:show(InfoMessage:new { text = "电量只剩 " .. level .. "%，请先充电再打开微信读书。", timeout = 5 })
+        return
+    end
+    if low and not read(lowbattery_ack) then
+        self:askLowBattery(false, function() self:openResident(tuning) end)
         return
     end
     if compileState() == "running" then

@@ -207,15 +207,21 @@ battery_state(){
  printf 'capacity %s\nstatus %s\n' "$bc" "$bs" > "$marker_dir/battery.new" && chmod 0644 "$marker_dir/battery.new" && mv "$marker_dir/battery.new" "$marker_dir/battery"
 }
 # Low battery (Koboweread-Sage, 2026-12-06: the battery ran flat overnight
-# with Android in front, the image was left unclean and needed e2fsck):
-# below fast-v197/lowbattery-percent (default 10) on battery, stop Android
-# cleanly, in front or behind KOReader. Off with fast-v197/lowbattery-disabled.
-low_battery(){
+# with Android in front, the image was left unclean and needed e2fsck).
+# On battery, below fast-v197/lowbattery-percent (default 10): once, with
+# Android in front, hand over to KOReader, whose plugin asks "close Android or
+# go on reading" and closes it after 30 s without an answer. "Go on" leaves
+# resident-v197-lowbattery-ack; it is removed on a charger or above the limit,
+# so the next low battery asks again. At 3 % or less Android is stopped
+# without asking, in front or behind KOReader. Off: fast-v197/lowbattery-disabled.
+lb_asked=
+low_battery(){ # 0: below the limit on battery; lb_level is the capacity
  [ "$battery_on" = 1 ] && [ ! -e "$base/fast-v197/lowbattery-disabled" ] || return 1
  lb_limit=10;read -r lb_limit 2>/dev/null < "$base/fast-v197/lowbattery-percent" || :
- case "$lb_limit" in [1-9]|[1-4][0-9]) :;; *) lb_limit=10;;esac
- set -- $battery_seen
- [ -n "${1:-}" ] && [ "${2:-}" = Discharging ] && [ "$1" -lt "$lb_limit" ]
+ case "$lb_limit" in [4-9]|[1-4][0-9]) :;; *) lb_limit=10;;esac
+ set -- $battery_seen;lb_level=${1:-}
+ if [ -n "$lb_level" ] && [ "${2:-}" = Discharging ] && [ "$lb_level" -lt "$lb_limit" ];then return 0;fi
+ [ ! -e "$base/resident-v197-lowbattery-ack" ] || rm -f "$base/resident-v197-lowbattery-ack";lb_asked=;return 1
 }
 # Persistent event log (2026-12-06): the session log, touch-forward's log and
 # the kernel's suspend counters live in RAM and were lost with the power. Every
@@ -403,7 +409,7 @@ background_enter(){
  # Idle, a short power press or the closed sleep cover (2026-12-06): KOReader
  # suspends at once and brings Android back on wake. The reason goes along:
  # an idle timeout does not suspend on a charger, the other two do.
- case "${1:-}" in reason=idle-suspend|reason=power-suspend|reason=cover-suspend)
+ case "${1:-}" in reason=idle-suspend|reason=power-suspend|reason=cover-suspend|reason=lowbattery)
   why=${1#reason=};why=${why%-suspend}
   printf '%s %s\n' "$$" "$why" > "$suspend_request.new" && mv "$suspend_request.new" "$suspend_request"
   echo "RESIDENT_IDLE_SUSPEND_HANDOFF reason=$why";;
@@ -546,11 +552,19 @@ resident_main(){
    scan_log || return $?
    light_state;battery_state
    if low_battery;then
-    echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen limit=$lb_limit"
-    plog_event "LOW_BATTERY_SHUTDOWN battery=$battery_seen limit=$lb_limit state=$mode"
-    printf '%s\n' "$battery_seen" > "$base/resident-v197-lowbattery"
-    [ "$mode" != foreground ] || foreground_leave || :
-    return 0
+    if [ "$lb_level" -le 3 ];then
+     echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen"
+     plog_event "LOW_BATTERY_SHUTDOWN battery=$battery_seen state=$mode"
+     printf '%s\n' "$battery_seen" > "$base/resident-v197-lowbattery"
+     [ "$mode" != foreground ] || foreground_leave || :
+     return 0
+    fi
+    if [ "$mode" = foreground ] && [ -z "$lb_asked" ] && [ ! -e "$base/resident-v197-lowbattery-ack" ];then
+     lb_asked=1;echo "RESIDENT_LOW_BATTERY_ASK battery=$battery_seen limit=$lb_limit"
+     plog_event "LOW_BATTERY_ASK battery=$battery_seen limit=$lb_limit"
+     # Taken below like the forwarder's own requests: back to KOReader.
+     printf 'reason=lowbattery\n' > "$root/lab/interactive-session-finish"
+    fi
    fi
    plog_tick
    eco_tick
