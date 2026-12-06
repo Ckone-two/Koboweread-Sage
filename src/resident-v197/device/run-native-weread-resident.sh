@@ -308,6 +308,18 @@ if [ "${KOBO_WEREAD_HOST_NETWORK:-0}" = 1 ];then
  else sleep 1;fi
  kill -0 "$dns_pid"
 fi
+# 2026-12-06: Android keeps its own time zone (persist.sys.timezone), which
+# nothing set, so it ran on UTC. Follow the zone chosen in the Kobo settings
+# (/etc/localtime -> /etc/zoneinfo/<Area/City>): the property server loads
+# data/local/tmp/kobo-session.prop (the image has no setprop).
+rm -f "$root/data/local/tmp/kobo-session.prop"
+kobo_tz=$(readlink /etc/localtime 2>/dev/null || :);kobo_tz=${kobo_tz#*/zoneinfo/}
+case "$kobo_tz" in
+ ''|/*|*..*|*[!A-Za-z0-9/_+-]*) echo "ANDROID_TIMEZONE_SKIPPED kobo=$(readlink /etc/localtime 2>/dev/null || echo none)";;
+ *) if [ "${#kobo_tz}" -lt 64 ] && printf 'persist.sys.timezone=%s\n' "$kobo_tz" > "$root/data/local/tmp/kobo-session.prop";then
+     chmod 0444 "$root/data/local/tmp/kobo-session.prop";echo "ANDROID_TIMEZONE $kobo_tz"
+    else rm -f "$root/data/local/tmp/kobo-session.prop";echo "ANDROID_TIMEZONE_FAILED $kobo_tz";fi;;
+esac
 : > "$root/lab/property-server.log"
 chroot "$root" /system/bin/sh -c 'export KOBO_PROPERTY_DAEMON=1 LD_PRELOAD=/lab/native-resolution/property-server.so; exec /system/bin/sh -c true' > "$root/lab/property-server.log" 2>&1 &
 property_pid=$!
@@ -322,14 +334,6 @@ if [ "$startup_profile" = reading ];then
 else sleep 1;fi
 kill -0 "$property_pid"
 [ -S "$root/dev/socket/property_service" ] || { cat "$root/lab/property-server.log";exit 8; }
-# 2026-12-06: Android keeps its own time zone (persist.sys.timezone), which
-# nothing set, so it ran on UTC. Follow the zone chosen in the Kobo settings
-# (/etc/localtime -> /etc/zoneinfo/<Area/City>) before system_server starts.
-kobo_tz=$(readlink /etc/localtime 2>/dev/null || :);kobo_tz=${kobo_tz#*/zoneinfo/}
-case "$kobo_tz" in
- ''|/*|*..*|*[!A-Za-z0-9/_+-]*) echo "ANDROID_TIMEZONE_SKIPPED kobo=$(readlink /etc/localtime 2>/dev/null || echo none)";;
- *) if chroot "$root" /system/bin/setprop persist.sys.timezone "$kobo_tz";then echo "ANDROID_TIMEZONE $kobo_tz";else echo "ANDROID_TIMEZONE_FAILED $kobo_tz";fi;;
-esac
 mkdir -p "$root/dev/socket"
 : > "$root/lab/android.log"
 "$root/lab/android-log-capture" "$root/dev/socket/logdw" > "$root/lab/android.log" 2>&1 &

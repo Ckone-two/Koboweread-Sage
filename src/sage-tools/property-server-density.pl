@@ -4,6 +4,7 @@
 # KOBO_LIBRA2_NATIVE, which fixes ro.sf.lcd_density=320) into a build that reads the
 # density from /data/local/tmp/kobo-lcd-density (inside the chroot; 100..480), and
 # falls back to 320 when the file is missing or not a plain number in range.
+# It also loads /data/local/tmp/kobo-session.prop after build.prop (see below).
 # Usage: perl -0 property-server-density.pl < property-server.c > property-server-density.c
 use strict;use warnings;
 local $/;my $s=<STDIN>;
@@ -30,4 +31,9 @@ static const char *kobo_density(void){
 C
 $n=($s=~s/(static unsigned loaded;)/$fn$1/);
 die "anchor not found\n" unless $n==1;
+# 2026-12-06: also load /data/local/tmp/kobo-session.prop (written by the session
+# script before this server starts, e.g. persist.sys.timezone from the Kobo
+# settings: the image has no setprop to set it afterwards). Missing file = nothing.
+$n=($s=~s|load\("/default.prop"\);load\("/system/build.prop"\);|load("/default.prop");load("/system/build.prop");load("/data/local/tmp/kobo-session.prop");|);
+die "load anchor not found\n" unless $n==1;
 print $s;
