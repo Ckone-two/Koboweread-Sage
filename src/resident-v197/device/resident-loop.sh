@@ -386,7 +386,15 @@ resident_main(){
  # test-flight query with a forced update to 2.1.2 (a dialog with no way
  # past it, plus a 121 MB download), so the DNS proxy reports that one name
  # as unknown. The API host i.weread.qq.com is a different name.
- echo weread.qq.com > "$root/dev/socket/dnsproxyd.block";echo RESIDENT_DNS_BLOCK host=weread.qq.com
+ # Kobo Sage (2026-12-05): WeRead's own HttpDns (plain HTTP to fixed IPs) got
+ # weread.qq.com past this once, and the 2.1.2 notice and APK came in.
+ # launch-resident.sh makes those IPs unreachable for the session; here
+ # res.mail.qq.com, where WeRead fetches a new list of them (app_bgp.js),
+ # is blocked too, so the list stays the two built-in IPs.
+ # Off with fast-v197/httpdnsblock-disabled.
+ dns_block=weread.qq.com
+ case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ -e "$base/fast-v197/httpdnsblock-disabled" ] || dns_block="$dns_block res.mail.qq.com";;esac
+ printf '%s\n' $dns_block > "$root/dev/socket/dnsproxyd.block";echo "RESIDENT_DNS_BLOCK host=$(echo $dns_block | tr ' ' ,)"
  if [ $tune_once = 1 ];then
   n=0;while ! grep -q WEREAD_HELPER_REQUESTS_READY "$root/lab/touch-probe.log" 2>/dev/null && [ $n -lt 40 ];do sleep 0.5;n=$((n+1));done
   helper_request helper-home || echo RESIDENT_OPEN_TUNING_HOME_FAILED

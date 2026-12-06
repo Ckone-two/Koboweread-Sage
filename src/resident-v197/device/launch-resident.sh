@@ -62,6 +62,30 @@ protect_host(){
  # Its own file: the session log is truncated when the session starts.
  echo "RESIDENT_OOM_PROTECTED${protected:- none} self=$(cat /proc/self/oom_score_adj)" > "$base/resident-v197-oom.log"
 }
+# Kobo Sage (2026-12-05): WeRead resolves its hosts with its own HttpDns as
+# well, plain HTTP to two fixed IPs (also its built-in list), which once got
+# weread.qq.com past the DNS proxy: the 2.1.2 notice and the 127 MB APK came
+# in. Those IPs are unreachable while the session runs (WeRead then fails
+# at once and asks the system resolver, i.e. the DNS proxy). Only routes
+# added here are removed again; one left behind by a lost session only
+# keeps these two Tencent resolvers away until the next reboot.
+# Off with fast-v197/httpdnsblock-disabled.
+httpdns_ips="182.254.116.117 182.254.118.119"
+httpdns_added=
+httpdns_block(){
+ case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) :;; *) return 0;;esac
+ [ ! -e "$base/fast-v197/httpdnsblock-disabled" ] || { echo "RESIDENT_HTTPDNS_BLOCK off" >> "$base/resident-v197-oom.log";return 0; }
+ for ip in $httpdns_ips;do
+  /sbin/ip route add unreachable "$ip/32" 2>/dev/null && httpdns_added="$httpdns_added $ip"
+ done
+ echo "RESIDENT_HTTPDNS_BLOCK added=${httpdns_added# } routes=$(/sbin/ip route 2>/dev/null | grep -c '^unreachable')" >> "$base/resident-v197-oom.log"
+}
+httpdns_unblock(){
+ [ -n "$httpdns_added" ] || return 0
+ for ip in $httpdns_added;do /sbin/ip route del unreachable "$ip/32" 2>/dev/null || :;done
+ echo "RESIDENT_HTTPDNS_UNBLOCK removed=${httpdns_added# } left=$(/sbin/ip route 2>/dev/null | grep -c '^unreachable')" >> "$base/resident-v197-oom.log"
+ httpdns_added=
+}
 unprotect_host(){
  for e in $protected;do
   pid=${e%%:*};rest=${e#*:};start=${rest%%:*};old=${rest#*:}
@@ -72,6 +96,7 @@ unprotect_host(){
 cleanup(){
  code=$?;trap - EXIT
  unprotect_host
+ httpdns_unblock
  printf 'state=stopped\nexit=%s\n' "$code" > "$public.new";mv "$public.new" "$public"
  rm -f "$lock/owner";rmdir "$lock" 2>/dev/null || :
  exit "$code"
@@ -87,6 +112,7 @@ printf 'state=starting\n' > "$public.new";mv "$public.new" "$public"
 started_uptime=$(awk '{print $1}' /proc/uptime)
 write_state starting pending
 protect_host
+httpdns_block
 /usr/bin/env -i PATH=/sbin:/usr/sbin:/bin:/usr/bin \
  KOBO_WEREAD_HEAP_HEADROOM=0 KOBO_WEREAD_DISPLAY_CADENCE=30 KOBO_WEREAD_DISPLAY_PROFILE="$display_profile" KOBO_WEREAD_STARTUP_PROFILE=reading KOBO_WEREAD_REUSE=1 KOBO_WEREAD_NATIVE_AUDIO=1 \
  KOBO_WEREAD_HOST_NETWORK=1 KOBO_WEREAD_HOST_NETWORK_STATE=1 \
