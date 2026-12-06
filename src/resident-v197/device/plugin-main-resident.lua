@@ -486,10 +486,22 @@ function WeReadLab:init()
     if controllerAlive() and stage() ~= "background" then self:holdAwake(0) end
     if takeAutostart() then
         logger.info("WeReadLab197 autostart requested from the Kobo home screen")
+        -- Opened once: as soon as KOReader is online, or after 25 s whatever the
+        -- network (2026-12-06: twice the online callback never came after the
+        -- Wi-Fi came up, at 11:13 and 12:15; away from Wi-Fi, or with the Wi-Fi
+        -- prompt declined, WeRead must open too; it reads downloaded books offline).
+        local opened = false
+        local function open(why)
+            if opened then return end
+            opened = true
+            logger.info("WeReadLab197 autostart opening", why)
+            self:openResident()
+        end
         UIManager:scheduleIn(1, function()
             local NetworkMgr = require("ui/network/manager")
-            NetworkMgr:runWhenOnline(function() self:openResident() end)
+            NetworkMgr:runWhenOnline(function() open("online") end)
         end)
+        UIManager:scheduleIn(25, function() open("timeout") end)
     end
 end
 -- KOReader stays in memory, stopped, while Android runs (no swap, 507 MB).
