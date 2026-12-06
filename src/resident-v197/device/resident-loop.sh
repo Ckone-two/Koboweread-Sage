@@ -248,7 +248,9 @@ plog_tick(){ # [force]
   if [ "$n" -lt "$plog_lmk" ];then plog_lmk=0;fi
   [ "$n" = "$plog_lmk" ] || dmesg | grep 'lowmemorykiller' | tail -n $((n-plog_lmk)) | tail -n 10 | sed 's/^/LMK /'
   plog_lmk=$n
- } | plog_write
+ } > "$rdir/plog.tmp"
+ # Not a pipe: the offsets above must stay set in this shell.
+ plog_write < "$rdir/plog.tmp";rm -f "$rdir/plog.tmp"
 }
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
