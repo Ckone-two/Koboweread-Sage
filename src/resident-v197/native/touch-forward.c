@@ -436,10 +436,18 @@ int main(int argc,char **argv){
   if(standby_on && !ready){
    double idle=tick-last_input;
    if(idle>=2){
-    // The bridge works for every frame: no CPU time for 1.5 s = the page is drawn.
     if(!display_pid || kill(display_pid,0)<0){display_pid=find_comm("live-display");display_ticks=-2;}
-    long long t=display_pid?proc_ticks(display_pid):-1;
-    if(t!=display_ticks){display_ticks=t;display_busy_until=tick+1.5;}
+    /* The bridge stamps the end of each paint (refresh complete, CLOCK_MONOTONIC):
+     * 3 s after it the panel is quiet. The first automatic standby came ~1.5 s
+     * after a GC16 full refresh and the panel stayed black (2026-12-07); an
+     * older bridge without the stamp: no CPU time for 1.5 s instead. */
+    FILE *p=fopen("/tmp/kobo-android-runtime/lab/display-painted","r");double painted=-1;
+    if(p){if(fscanf(p,"%lf",&painted)!=1)painted=-1;fclose(p);}
+    if(painted>0){if(painted+3.0>display_busy_until)display_busy_until=painted+3.0;}
+    else{
+     long long t=display_pid?proc_ticks(display_pid):-1;
+     if(t!=display_ticks){display_ticks=t;display_busy_until=tick+1.5;}
+    }
    }
    if(idle>=standby_idle && tick>=standby_next && tick>=display_busy_until && display_pid &&
       !button && !down && !hold.state && !edge.state && !physical_keys.pressed && !cover_closed && !touch_stuck && !swipe.active &&

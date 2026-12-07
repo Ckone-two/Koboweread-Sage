@@ -462,7 +462,60 @@ function WeReadLab:holdAwake(grace)
     end
     UIManager:scheduleIn(2, self.monitor_task)
 end
+-- Deep sleep with Android in the background (2026-12-07, the user's wish:
+-- closing Android by hand is a chore for the reader): once the device has
+-- slept for sleep-close-minutes (default 8, 0 = off) the RTC wakes it, Android
+-- is closed in the dark and KOReader suspends again 30 s later (Kobo's
+-- checkUnexpectedWakeup). On the next wake KOReader offers to open WeRead.
+local function sleepCloseSeconds()
+    local value = tonumber((read(base .. "fast-v197/sleep-close-minutes") or ""):match("^(%d+)") or "") or 8
+    if value < 1 or value > 120 then return 0 end
+    return value * 60
+end
+function WeReadLab:onSuspend()
+    local wakeup = Device.wakeup_mgr
+    if self.sleep_close_task and wakeup then
+        pcall(function() wakeup:removeTasks(nil, self.sleep_close_task) end)
+    end
+    self.sleep_close_task = nil
+    local seconds = sleepCloseSeconds()
+    if not wakeup or seconds == 0 or residentState() ~= "background" then return end
+    local plugin = self
+    self.sleep_close_task = function()
+        plugin.sleep_close_task = nil
+        if residentState() ~= "background" then return end
+        local ok = os.execute("/bin/sh " .. ctl .. " shutdown 90 </dev/null >/dev/null 2>&1")
+        plugin.sleep_closed = true
+        plugin.idle_suspend_session = nil
+        logger.info("WeReadLab197 Android closed after deep sleep", ok, residentState())
+    end
+    local ok, err = pcall(function() wakeup:addTask(seconds, self.sleep_close_task) end)
+    logger.info("WeReadLab197 sleep close scheduled", seconds, ok, err)
+end
+function WeReadLab:offerReopen()
+    self.sleep_closed = nil
+    UIManager:scheduleIn(1, function()
+        if residentState() ~= "none" then return end
+        local ConfirmBox = require("ui/widget/confirmbox")
+        UIManager:show(ConfirmBox:new{
+            text = "休眠时间较长，后台 Android 已自动关闭以省电。\n\n要重新打开微信读书吗？",
+            ok_text = "打开微信读书",
+            cancel_text = "留在 KOReader",
+            ok_callback = function() self:openResident() end,
+        })
+    end)
+end
 function WeReadLab:onResume()
+    if self.sleep_close_task and Device.wakeup_mgr then
+        local task = self.sleep_close_task
+        pcall(function() Device.wakeup_mgr:removeTasks(nil, task) end)
+        self.sleep_close_task = nil
+    end
+    if self.sleep_closed then
+        self.idle_suspend_session = nil
+        self:offerReopen()
+        return
+    end
     local session = self.idle_suspend_session
     self.idle_suspend_session = nil
     if not session then return end

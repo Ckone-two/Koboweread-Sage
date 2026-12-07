@@ -45,6 +45,21 @@
 static volatile sig_atomic_t interrupted;
 static void stop(int signal_number){(void)signal_number;interrupted=1;}
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
+#ifdef KOBO_TARGET_SAGE
+/* Standby between page turns (2026-12-07): CLOCK_BOOTTIME runs on through a
+ * standby, CLOCK_MONOTONIC stands still, so their gap grows by the time slept.
+ * The first automatic standby test left the panel black after a wake while
+ * Android's frames kept changing (KOReader, with its own FBInk, drew fine):
+ * after a standby this process opens FBInk again (new sunxi ION buffer and
+ * disp layer) and repaints the whole frame. It also stamps the end of each
+ * paint (refresh complete) for the forwarder, which waits for a quiet panel. */
+static double sleep_gap(void){struct timespec b,m;clock_gettime(CLOCK_BOOTTIME,&b);clock_gettime(CLOCK_MONOTONIC,&m);return (b.tv_sec-m.tv_sec)+(b.tv_nsec-m.tv_nsec)/1e9;}
+#define PAINTED_STAMP "/tmp/kobo-android-runtime/lab/display-painted"
+static void stamp_painted(void){
+ FILE *f=fopen(PAINTED_STAMP ".new","w");if(!f)return;
+ fprintf(f,"%.3f\n",now());fclose(f);rename(PAINTED_STAMP ".new",PAINTED_STAMP);
+}
+#endif
 #include "reader-identity.h"
 #include "../launcher-prototype/handoff-prototype/reading-lease.h"
 #include "refresh-policy.h"
@@ -384,8 +399,26 @@ int main(int argc,char **argv){
  printf("LIVE_DISPLAY_HANDOFF independent=%d\n",independent);
  printf("LIVE_DISPLAY_STARTED timeout=%ld source=%dx%d physical=%dx%d\n",seconds,WIDTH,HEIGHT,WIDTH*SCALE,HEIGHT*SCALE);
  double snapshot_notice_until=0;
+#ifdef KOBO_TARGET_SAGE
+ double gap_seen=sleep_gap();unsigned standby_reopens=0;
+ const int reopen_enabled=access("/mnt/onboard/.adds/kobo-android-lab/resident-v197/standby-reopen-disabled",F_OK)!=0;
+ stamp_painted();
+#endif
  while(!interrupted && now()<deadline){
   struct timespec delay={0,poll_ns};nanosleep(&delay,NULL);
+#ifdef KOBO_TARGET_SAGE
+  {double g=sleep_gap();
+   if(g-gap_seen>0.2){
+    printf("LIVE_DISPLAY_AFTER_STANDBY slept=%.3f reopen=%d reopens=%u\n",g-gap_seen,reopen_enabled,standby_reopens);
+    if(reopen_enabled){
+     fbink_close(fb);fb=fbink_open();
+     if(fb<0 || fbink_init(fb,&cfg)<0){printf("LIVE_DISPLAY_STANDBY_REOPEN_FAILED\n");goto cleanup;}
+     standby_reopens++;
+    }
+    refresh_pending=1;
+   }
+   gap_seen=g;}
+#endif
   if(independent&&!reading_valid())goto cleanup;
   int snapshot=capture_requested_frame(previous,frames!=0);
   if(snapshot){
@@ -508,6 +541,9 @@ int main(int argc,char **argv){
   if(submitted<0)goto cleanup;
   REMEMBER_FRAME();
   if(fbink_wait_for_complete(fb,LAST_MARKER)<0)goto cleanup;
+#ifdef KOBO_TARGET_SAGE
+  stamp_painted();
+#endif
   if(cfg.is_flashing){full_refreshes++;partials=0;last_full=now();if(refresh_pending)manual_refreshes++;printf("LIVE_DISPLAY_FULL_REFRESH reason=%s\n",refresh_pending?"human-buttons":frames?"periodic":"initial");}else partials++;
   refresh_pending=0;
   {unsigned char *t=previous;previous=gray;gray=t;}
