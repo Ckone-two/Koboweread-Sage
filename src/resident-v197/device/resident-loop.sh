@@ -174,6 +174,33 @@ light_white=/sys/class/backlight/mxc_msp430.0/brightness
 light_warm=/sys/class/leds/aw99703-bl_FL1/color
 light_on=0;light_seen=
 case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ -w "$light_white" ] && [ -w "$light_warm" ] && light_on=1;;esac
+# Wi-Fi from the launcher (Kobo Sage, 2026-12-07): wifi-off / wifi-on run
+# KOReader's own disable-wifi.sh / restore-wifi-async.sh with KOReader's
+# environment; $marker_dir/wifi (on / busy / off) is for the launcher, and each
+# change goes to the event log. Off also lets the touch forwarder put the system
+# in standby between pages (the 8821cs does not survive standby while up).
+wifi_seen=
+wifi_state(){
+ w=off
+ if [ -e /sys/class/net/wlan0 ];then
+  w=busy;while read -r wi wd wrest;do [ "$wd" = 00000000 ] && { w=on;break; };done < /proc/net/route
+ fi
+ [ "$w" != "$wifi_seen" ] || return 0
+ wifi_seen=$w
+ printf '%s\n' "$w" > "$marker_dir/wifi.new" && chmod 0644 "$marker_dir/wifi.new" && mv "$marker_dir/wifi.new" "$marker_dir/wifi"
+ plog_event "WIFI state=$w bat=${battery_seen:-?}" || :
+}
+wifi_run(){ # off | on
+ kp=${reader_cache# };kp=${kp%%:*};we=
+ [ -z "$kp" ] || we=$(tr '\0' '\n' < "/proc/$kp/environ" 2>/dev/null | grep -E '^(INTERFACE|WIFI_MODULE|PLATFORM|PRODUCT)=[A-Za-z0-9_.-]+$' || :)
+ echo "RESIDENT_WIFI_REQUEST $1"
+ (
+  cd /mnt/onboard/.adds/koreader || exit 1
+  export INTERFACE=wlan0 WIFI_MODULE=8821cs PLATFORM=b300-ntx PRODUCT=cadmus
+  for kv in $we;do export "$kv";done
+  if [ "$1" = off ];then ./disable-wifi.sh;else ./restore-wifi-async.sh;fi
+ ) >> "$root/lab/wifi-toggle.log" 2>&1 &
+}
 light_state(){
  [ "$light_on" = 1 ] || return 0
  lw=;lk=;read -r lw < "$light_white" || :;read -r lk < "$light_warm" || :
@@ -353,7 +380,7 @@ foreground_enter(){
  sleep_cover=suspend;[ "$(head -n 1 "$base/resident-v197-sleepcover" 2>/dev/null)" != ignore ] || sleep_cover=ignore
  plog_tf=0
  for touch_attempt in 1 2;do
-  KOBO_SLEEP_COVER=$sleep_cover KOBO_IDLE_SUSPEND_SECONDS=$idle_seconds KOBO_PAGE_WIPE=$page_wipe "$root/lab/native-resolution/touch-forward" 43200 --resident > "$root/lab/native-resolution/touch-forward.log" 2>&1 &
+  KOBO_SLEEP_COVER=$sleep_cover KOBO_STANDBY_SECONDS=$standby_seconds KOBO_IDLE_SUSPEND_SECONDS=$idle_seconds KOBO_PAGE_WIPE=$page_wipe "$root/lab/native-resolution/touch-forward" 43200 --resident > "$root/lab/native-resolution/touch-forward.log" 2>&1 &
   touch_pid=$!
   poll_until 30 'grep -q HOST_TOUCH_FORWARD_READY "$root/lab/native-resolution/touch-forward.log" || ! kill -0 "$touch_pid" 2>/dev/null' || :
   kill -0 "$touch_pid" 2>/dev/null && break
@@ -483,6 +510,11 @@ resident_main(){
  tune_state "$marker_dir/tuning";cp "$marker_dir/tuning" "$marker_dir/tuning-start"
  rm -f "$marker_dir/frontlight";light_seen=;light_state
  rm -f "$marker_dir/battery";battery_seen=;battery_state
+ rm -f "$marker_dir/wifi";wifi_seen=;wifi_state
+ # Standby between page turns (2026-12-07, experiment): fast-v197/standby-seconds
+ # holds the idle seconds (3-60) before standby; no file = off.
+ standby_seconds=;[ ! -f "$base/fast-v197/standby-seconds" ] || read -r standby_seconds 2>/dev/null < "$base/fast-v197/standby-seconds" || :
+ case "$standby_seconds" in [0-9]|[0-9][0-9]) :;; *) standby_seconds=;;esac
  # Background quiet mode: while KOReader is on screen the loop wakes every
  # 10 s instead of every 1 s (each tick forks a sleep; together with the
  # memory watchdog and launch-resident.sh the polling cost ~5% of the CPU).
@@ -550,7 +582,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
-   light_state;battery_state
+   light_state;battery_state;wifi_state
    if low_battery;then
     if [ "$lb_level" -le 3 ];then
      echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen"
@@ -579,6 +611,7 @@ resident_main(){
   case "$app_word" in
    set-*) tune_set "${app_word#set-}";app_word=;;
    light-*) light_set "${app_word#light-}";app_word=;;
+   wifi-off|wifi-on) wifi_run "${app_word#wifi-}";app_word=;;
    restart|compile) relaunch_start "$app_word" && app_word=shutdown || app_word=;;
   esac
   if [ "$host_word" = shutdown ] || [ "$app_word" = shutdown ];then

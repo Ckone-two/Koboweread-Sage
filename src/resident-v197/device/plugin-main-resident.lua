@@ -360,6 +360,14 @@ local function syncFrontlight()
         if powerd:toNativeWarmth(warmth) ~= native then powerd:setWarmth(powerd:fromNativeWarmth(native)) end
     end
     logger.info("WeReadLab197 frontlight synced", before, "->", powerd:frontlightIntensity(), warmth, "->", powerd:frontlightWarmth())
+    -- The Wi-Fi switch in the Android launcher (2026-12-07) changes the Wi-Fi
+    -- while KOReader is stopped: take its real state over, so suspend and
+    -- resume (auto_restore_wifi) follow what the reader chose there.
+    pcall(function()
+        local NetworkMgr = require("ui/network/manager")
+        NetworkMgr:queryNetworkState()
+        logger.info("WeReadLab197 wifi synced", NetworkMgr:getWifiState() and "on" or "off")
+    end)
 end
 function WeReadLab:releaseAwake()
     if not self.keep_awake then return end

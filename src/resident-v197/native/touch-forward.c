@@ -14,6 +14,9 @@
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
+#include <dirent.h>
+#include <stdlib.h>
+#include <unistd.h>
 #define READER_EXE "/mnt/onboard/.adds/koreader/luajit"
 #include "reader-identity.h"
 #include "../launcher-prototype/handoff-prototype/reading-lease.h"
@@ -128,6 +131,57 @@ static void page_wipe_request(int previous){
 }
 #ifdef KOBO_TARGET_SAGE
 /* Kobo Sage: the keys are "soc@03000000:gpio-keys" (device-tree path prefix). */
+#ifdef KOBO_TARGET_SAGE
+/* Standby between page turns (Kobo Sage, 2026-12-07, experiment, off unless
+ * KOBO_STANDBY_SECONDS is set). Tests 1-B/1-C: with the Wi-Fi module unloaded,
+ * "standby" in /sys/power/state freezes Android cleanly and a page key wakes it
+ * in ~25 ms of kernel resume. With the Wi-Fi up the 8821cs failed to resume
+ * (sdio_enable_func -110, test 1-D), so this runs only while wlan0 is absent. */
+static double boot_now(void){struct timespec t;clock_gettime(CLOCK_BOOTTIME,&t);return t.tv_sec+t.tv_nsec/1e9;}
+static int write_text(const char *path,const char *text){
+ int f=open(path,O_WRONLY|O_CLOEXEC);if(f<0)return -1;
+ ssize_t n=write(f,text,strlen(text));close(f);return n==(ssize_t)strlen(text)?0:-1;
+}
+static int on_battery(void){
+ char status[32];FILE *f=fopen("/sys/class/power_supply/battery/status","r");if(!f)return 0;
+ int yes=fgets(status,sizeof(status),f) && !strcmp(status,"Discharging\n");fclose(f);return yes;
+}
+static int find_comm(const char *want){
+ DIR *d=opendir("/proc");if(!d)return 0;struct dirent *e;int found=0;
+ while(!found && (e=readdir(d))){
+  if(e->d_name[0]<'1'||e->d_name[0]>'9')continue;
+  char path[64],comm[32]={0};snprintf(path,sizeof(path),"/proc/%s/comm",e->d_name);
+  FILE *f=fopen(path,"r");if(!f)continue;
+  if(fgets(comm,sizeof(comm),f)){comm[strcspn(comm,"\n")]=0;if(!strcmp(comm,want))found=atoi(e->d_name);}
+  fclose(f);
+ }
+ closedir(d);return found;
+}
+static long long proc_ticks(int pid){
+ char path[64],line[512];snprintf(path,sizeof(path),"/proc/%d/stat",pid);
+ FILE *f=fopen(path,"r");if(!f)return -1;
+ long long ticks=-1;
+ if(fgets(line,sizeof(line),f)){
+  char *p=strrchr(line,')');unsigned long ut=0,st=0;
+  if(p && sscanf(p+2,"%*c %*d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu",&ut,&st)==2)ticks=(long long)ut+st;
+ }
+ fclose(f);return ticks;
+}
+/* Seconds the system was in standby, or -1 when it did not go (a wakeup event
+ * came first, or the kernel refused). An RTC alarm bounds it: the idle suspend
+ * must still come on time. */
+static double enter_standby(unsigned alarm){
+ char count[32];int f=open("/sys/power/wakeup_count",O_RDONLY|O_CLOEXEC);if(f<0)return -1;
+ ssize_t n=read(f,count,sizeof(count)-1);close(f);if(n<=0)return -1;count[n]=0;
+ if(write_text("/sys/power/wakeup_count",count)<0)return -1;
+ write_text("/sys/class/rtc/rtc0/wakealarm","0");
+ char a[16];snprintf(a,sizeof(a),"+%u",alarm);if(write_text("/sys/class/rtc/rtc0/wakealarm",a)<0)return -1;
+ struct timespec settle={0,90000000};nanosleep(&settle,NULL); // as KOReader on sunxi: let the panel settle
+ double b0=boot_now();int r=write_text("/sys/power/state","standby");double b1=boot_now();
+ write_text("/sys/class/rtc/rtc0/wakealarm","0");
+ return r<0?-1:b1-b0;
+}
+#endif
 static int name_ends_with(const char *name,const char *suffix){
  size_t n=strlen(name),s=strlen(suffix);return n>=s&&!strcmp(name+n-s,suffix);
 }
@@ -247,6 +301,12 @@ int main(int argc,char **argv){
  int cover_closed=0,cover_suspend=1,touch_stuck=0;double contact_since=0,power_began=0,next_status=0;unsigned cover_closes=0,stuck_contacts=0;
  {const char *cover=getenv("KOBO_SLEEP_COVER");if(cover && !strcmp(cover,"ignore"))cover_suspend=0;}
  (void)cover_suspend;(void)power_began;(void)cover_closes;(void)stuck_contacts; // used on the Sage only
+#ifdef KOBO_TARGET_SAGE
+ int standby_on=0,display_pid=0;double standby_idle=6,standby_next=0,display_busy_until=0,standby_total=0;
+ unsigned standby_count=0,standby_fail=0;long long display_ticks=-2;
+ {const char *v=getenv("KOBO_STANDBY_SECONDS");if(resident && v){char *e;long x=strtol(v,&e,10);if(!*e && x>=3 && x<=60){standby_on=1;standby_idle=(double)x;}}}
+ if(standby_on)printf("HOST_IDLE_STANDBY_READY idle=%.0f\n",standby_idle);
+#endif
  if(interactive){
 #ifdef KOBO_TARGET_SAGE
   key_fd=open_input_suffix(":gpio-keys",O_RDONLY|O_NONBLOCK);
@@ -347,6 +407,9 @@ int main(int argc,char **argv){
    next_status=tick+60;
    printf("HOST_IDLE_STATUS idle=%.0f timeout=%u button=%d down=%d hold=%d edge=%d keys=%x cover=%d stuck=%d raw_events=%u gestures=%u page_keys=%u\n",
     tick-last_input,idle_timeout,button,down,hold.state,edge.state,physical_keys.pressed,cover_closed,touch_stuck,raw_events,gestures,page_keys);
+#ifdef KOBO_TARGET_SAGE
+   if(standby_on)printf("HOST_IDLE_STANDBY count=%u total=%.0f fail=%u\n",standby_count,standby_total,standby_fail);
+#endif
   }
   if(idle_timeout && tick-last_input>=idle_timeout && tick>=next_power_check &&
      (!button || cover_closed || touch_stuck) && !down && !hold.state && !edge.state && !physical_keys.pressed){
@@ -369,6 +432,34 @@ int main(int argc,char **argv){
      }
     }
   }
+#ifdef KOBO_TARGET_SAGE
+  if(standby_on && !ready){
+   double idle=tick-last_input;
+   if(idle>=2){
+    // The bridge works for every frame: no CPU time for 1.5 s = the page is drawn.
+    if(!display_pid || kill(display_pid,0)<0){display_pid=find_comm("live-display");display_ticks=-2;}
+    long long t=display_pid?proc_ticks(display_pid):-1;
+    if(t!=display_ticks){display_ticks=t;display_busy_until=tick+1.5;}
+   }
+   if(idle>=standby_idle && tick>=standby_next && tick>=display_busy_until && display_pid &&
+      !button && !down && !hold.state && !edge.state && !physical_keys.pressed && !cover_closed && !touch_stuck && !swipe.active &&
+      access("/sys/class/net/wlan0",F_OK)!=0 &&
+      access("/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/weread-starting",F_OK)!=0 && on_battery()){
+    unsigned alarm=900;
+    if(idle_timeout){double left=idle_timeout-idle;alarm=left<1?1:(unsigned)(left+0.999);}
+    double m0=now(),slept=enter_standby(alarm),m1=now();
+    if(slept<0){standby_fail++;standby_next=m1+3;}
+    else{
+     // CLOCK_MONOTONIC stood still: count the standby as idle time, so the
+     // idle suspend comes after the same total time as without standby.
+     double missed=slept-(m1-m0);if(missed>0)last_input-=missed;
+     if(!standby_count)printf("HOST_IDLE_STANDBY_FIRST slept=%.3f alarm=%u\n",slept,alarm);
+     standby_count++;standby_total+=slept;standby_next=m1+0.5;
+    }
+    continue;
+   }
+  }
+#endif
   if(!ready){
    exit_hold_tick(&hold,tick);
    int report;
@@ -613,6 +704,9 @@ cleanup:
  close(fd);close(sock);
 #ifdef KOBO_TARGET_SAGE
  printf("HOST_PEN_CLOSED mode=%d episodes=%u frames=%u\n",pen_mode,pen_episodes,pen_frames);
+#ifdef KOBO_TARGET_SAGE
+ if(standby_on)printf("HOST_IDLE_STANDBY_SUMMARY count=%u total=%.0f fail=%u\n",standby_count,standby_total,standby_fail);
+#endif
  if(resident)printf("HOST_COVER_CLOSED_SUMMARY closes=%u closed=%d stuck_contacts=%u idle=%.0f\n",cover_closes,cover_closed,stuck_contacts,now()-last_input);
 #endif
  printf("HOST_TOUCH_FORWARD_CLOSED gestures=%u events=%u result=%d raw_events=%u blocked_frames=%u multi_frames=%u initial_contact=%d skipped_events=%u rejected_events=%u exit_holds=%u\n",gestures,sequence,rc,raw_events,blocked_frames,multi_frames,initial_contact,skipped_events,rejected_events,exit_holds);return rc;

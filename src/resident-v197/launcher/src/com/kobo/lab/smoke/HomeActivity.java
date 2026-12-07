@@ -71,6 +71,7 @@ public final class HomeActivity extends Activity {
   battery=text(root,"",18,8);battery.setTextColor(0xFF333333);batteryShown=null;
   openButton=button(root,"打开微信读书",new View.OnClickListener(){public void onClick(View v){openWeRead();}});
   lightRows(root);
+  wifiButton=button(root,"Wi-Fi",new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
   button(root,"阅读优化",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
   accelerationStatus=text(root,"",18,20);
   button(root,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
@@ -87,7 +88,7 @@ public final class HomeActivity extends Activity {
    ready&&"2".equals(destination)?"返回书架":"打开微信读书");
   openButton.setEnabled(!starting&&!openPending);
   accelerationStatus.setText(accelerationText(readTuning(TUNING)));
-  lightRefresh();batteryRefresh();
+  lightRefresh();batteryRefresh();wifiRefresh();
   handler.removeCallbacks(startupStatus);
   if(starting&&homeResumed)handler.postDelayed(startupStatus,1000);
  }
@@ -181,6 +182,27 @@ public final class HomeActivity extends Activity {
  // status from the Kobo's own battery); refreshed on return and every 30 s
  // while the home page is shown. No file (not a Sage): no line.
  private static final File BATTERY=new File("/data/local/tmp/kobo-resident/battery");
+ // Wi-Fi switch (Kobo Sage, 2026-12-07): the host keeps WIFI_STATE (on / busy /
+ // off) current; wifi-off / wifi-on run KOReader's own Wi-Fi scripts there.
+ // Off saves power and lets the system stand by between page turns.
+ private static final File WIFI_STATE=new File("/data/local/tmp/kobo-resident/wifi");
+ private TextView wifiButton;private String wifiShown;private int wifiPolls;
+ private void wifiRefresh(){
+  if(wifiButton==null)return;
+  String w=readLine(WIFI_STATE);
+  String text="on".equals(w)?"Wi-Fi：已开启（点按关闭，更省电）":"off".equals(w)?"Wi-Fi：已关闭（点按开启）":"busy".equals(w)?"Wi-Fi：正在连接…（点按关闭）":"Wi-Fi";
+  if(!text.equals(wifiShown)){wifiShown=text;wifiButton.setText(text);}
+ }
+ private void wifiToggle(){
+  String w=readLine(WIFI_STATE);
+  boolean off="off".equals(w);
+  if(!request(off?"wifi-on":"wifi-off",off?"正在开启 Wi-Fi…":"正在关闭 Wi-Fi…"))return;
+  wifiPolls=30;handler.removeCallbacks(wifiPoll);handler.postDelayed(wifiPoll,1000);
+ }
+ private final Runnable wifiPoll=new Runnable(){public void run(){
+  if(!homeResumed||tuningShown)return;
+  wifiRefresh();if(--wifiPolls>0)handler.postDelayed(this,1000);
+ }};
  private TextView battery;private String batteryShown;
  private void batteryRefresh(){
   if(battery==null)return;
