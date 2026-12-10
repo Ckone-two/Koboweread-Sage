@@ -446,7 +446,7 @@ sysprot_kind(){ # /proc/PID -> A|P|O
 }
 if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
  (
-  known=' ';seen_last=' '
+  known=' ';seen_last=' ';passes=0
   while :;do
    next=' ';seen=' '
    for p in /proc/[0-9]*;do
@@ -468,7 +468,9 @@ if [ "$sage" = 1 ] && [ ! -e "$fast/sysprotect-disabled" ];then
     fi
    done
    known=$next;seen_last=$seen
-   sleep 3
+   # Every 3 s for the first 2 minutes (Android's start), then every 10 s
+   # (2026-12-10: each pass matches every PID against the whole list).
+   passes=$((passes+1));if [ "$passes" -lt 40 ];then sleep 3;else sleep 10;fi
   done
  ) &
  sysprot=$!

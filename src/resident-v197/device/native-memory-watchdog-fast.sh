@@ -16,6 +16,19 @@ mem_available(){ available=;while read -r key value unit;do [ "$key" = MemAvaila
 public=/mnt/onboard/.adds/kobo-android-lab/resident-v197-state
 quiet_flag=/mnt/onboard/.adds/kobo-android-lab/resident-v197/bgquiet-disabled
 in_background(){ [ ! -e "$quiet_flag" ] && [ -f "$public" ] || return 1;while IFS= read -r line;do [ "$line" = state=background ] && return 0;done < "$public";return 1; }
+# The 0.5 s sleep was a fork twice a second for the whole session (2026-12-10):
+# read -t on a private FIFO waits without one (busybox 1.31 takes fractions).
+nap_ok=0
+if [ ! -e /mnt/onboard/.adds/kobo-android-lab/resident-v197/nap-disabled ];then
+ nf=$r/lab/watchdog-nap.$$;rm -f "$nf"
+ if mkfifo "$nf" 2>/dev/null;then
+  exec 9<>"$nf";rm -f "$nf"
+  read -r nt0 nrest < /proc/uptime;read -t 0.1 nrest <&9 2>/dev/null || :;read -r nt1 nrest < /proc/uptime
+  nt0=${nt0%.*}${nt0#*.};nt1=${nt1%.*}${nt1#*.}
+  if [ $((nt1-nt0)) -ge 8 ];then nap_ok=1;fi
+ fi
+fi
+nap(){ if [ "$nap_ok" = 1 ];then read -t "$1" nrest <&9 2>/dev/null || :;else sleep "$1";fi; }
 started=$(start_of "$owner")
 minimum=999999999;low=0;samples=0
 trap 'echo "NATIVE_MEMORY_MONITOR_STOP minimum_available_kib=$minimum samples=$samples";exit 0' TERM INT
@@ -37,7 +50,7 @@ while [ "$owner_now" = "$started" ];do
   done
   exit 4
  fi
- if in_background;then sleep 5;else sleep 0.5;fi
+ if in_background;then nap 5;else nap 0.5;fi
  owner_start
 done
 echo "NATIVE_MEMORY_MONITOR_STOP minimum_available_kib=$minimum samples=$samples"

@@ -14,6 +14,22 @@ public_state=$base/resident-v197-state
 suspend_request=$base/resident-v197-suspend-request
 gov=/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor
 launch_pid=;dns_check_pid=;readahead_pid=;seg_state=;seg_pid=;anr_times=;log_offset=0;log_tick=0;reader_missing=0;mode=starting;since=0;reader_cache=
+# Waiting without a fork (2026-12-10, P2 battery): the reading-time CPU bench
+# (60 s on a still page) found 754 forks a minute, mostly these loops' sleeps,
+# uptime awks and greps, and 13 % busy. Busybox ash's read -t takes fractions
+# of a second (1.31 on the Sage): read on a private FIFO nobody writes to.
+# Checked once by timing it; sleep where it does not wait.
+nap_ok=0
+nap_init(){ # fifo path
+ rm -f "$1";mkfifo "$1" 2>/dev/null || return 0
+ exec 9<>"$1";rm -f "$1"
+ read -r nt0 nrest < /proc/uptime;read -t 0.1 nrest <&9 2>/dev/null || :;read -r nt1 nrest < /proc/uptime
+ nt0=${nt0%.*}${nt0#*.};nt1=${nt1%.*}${nt1#*.}
+ if [ $((nt1-nt0)) -ge 8 ] 2>/dev/null;then nap_ok=1;fi
+ echo "RESIDENT_NAP fork_free=$nap_ok"
+}
+nap(){ if [ "$nap_ok" = 1 ];then read -t "$1" nrest <&9 2>/dev/null || :;else sleep "$1";fi; }
+uptime_s(){ read -r up nrest < /proc/uptime;up=${up%.*}; }
 resident_state(){
  mode=$1;since=$(awk '{print $1}' /proc/uptime)
  printf 'state=%s\nsince_uptime=%s\nboot_id=%s\nowner=%s\n' "$mode" "$since" "$(cat /proc/sys/kernel/random/boot_id)" "$$" > "$public_state.new"
@@ -69,6 +85,8 @@ scan_log(){
  from=$((log_offset>256?log_offset-256:0))
  tail -c +"$((from+1))" "$root/lab/android.log" | head -c "$((size-from))" > "$rdir/log-chunk"
  log_offset=$size
+ # One grep for the whole chunk; the detailed ones below only on a hit.
+ grep -Eq 'ANR in |FATAL EXCEPTION|START u0 |Displayed com[.]tencent' "$rdir/log-chunk" || return 0
  # Only WeRead's main process stops Android. A subprocess that stops
  # responding (e.g. com.tencent.weread.eink:seg) is logged and left to
  # ActivityManager, which handles that process on its own.
@@ -228,7 +246,7 @@ battery_state(){
  [ "$battery_on" = 1 ] || return 0
  bc=;bs=;read -r bc < "$battery_dir/capacity" || :;read -r bs < "$battery_dir/status" || :
  case "$bc" in ''|*[!0-9]*) return 0;;esac
- bs=$(printf '%s' "$bs" | tr -cd 'A-Za-z ')
+ case "$bs" in *[!A-Za-z\ ]*) bs=Unknown;;esac
  [ "$bc $bs" != "$battery_seen" ] || return 0
  battery_seen="$bc $bs"
  printf 'capacity %s\nstatus %s\n' "$bc" "$bs" > "$marker_dir/battery.new" && chmod 0644 "$marker_dir/battery.new" && mv "$marker_dir/battery.new" "$marker_dir/battery"
@@ -265,7 +283,7 @@ plog_write(){ # lines on stdin
 }
 plog_event(){ printf '%s\n' "$*" | plog_write; }
 plog_tick(){ # [force]
- up=$(awk '{print int($1)}' /proc/uptime)
+ uptime_s
  [ -n "${1:-}" ] || [ "$up" -ge "$plog_next" ] || return 0
  plog_next=$((up+180))
  {
@@ -306,14 +324,14 @@ eco_cpus(){ # first-cpu-to-switch value
 }
 eco_full(){ # seconds
  [ "$eco_on" = 1 ] || return 0
- up=$(awk '{print int($1)}' /proc/uptime);[ "$((up+$1))" -le "$eco_until" ] || eco_until=$((up+$1))
+ uptime_s;[ "$((up+$1))" -le "$eco_until" ] || eco_until=$((up+$1))
  [ "$eco_state" != full ] || return 0
  eco_cpus 1 1;[ ! -w "$gov" ] || echo performance > "$gov"
  eco_state=full;echo "RESIDENT_ECO state=full seconds=$1 online=$(cat /sys/devices/system/cpu/online)"
 }
 eco_tick(){
  [ "$eco_on" = 1 ] && [ "$mode" = foreground ] && [ "$eco_state" = full ] && [ ! -e "$marker_dir/weread-starting" ] || return 0
- [ "$(awk '{print int($1)}' /proc/uptime)" -ge "$eco_until" ] || return 0
+ uptime_s;[ "$up" -ge "$eco_until" ] || return 0
  [ ! -w "$gov" ] || echo "${KOBO_RESIDENT_GOVERNOR:-interactive}" > "$gov"
  eco_cpus "$eco_keep" 0
  eco_state=reading;echo "RESIDENT_ECO state=reading online=$(cat /sys/devices/system/cpu/online) governor=$(cat "$gov" 2>/dev/null)"
@@ -562,6 +580,8 @@ resident_main(){
   echo RESIDENT_PREWARM_WEREAD;open_weread
  fi
  startup_stage interactive_ready
+ df_tick=29
+ [ -e "$base/resident-v197/nap-disabled" ] || nap_init "$rdir/nap.fifo"
  while :;do
   kill -0 "$dms_pid" 2>/dev/null || { echo RESIDENT_SYSTEM_SERVER_EXITED;return 120; }
   kill -0 "$dns_pid" 2>/dev/null || { echo RESIDENT_DNS_PROCESS_EXITED;return 118; }
@@ -600,7 +620,8 @@ resident_main(){
    fi
    plog_tick
    eco_tick
-   [ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; }
+   df_tick=$((df_tick+1))
+   if [ "$df_tick" -ge 30 ];then df_tick=0;[ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; };fi
    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }
   fi
@@ -643,8 +664,8 @@ resident_main(){
    foreground_enter || return $?
    open_tuning;helper_request helper-home || echo RESIDENT_OPEN_TUNING_HOME_FAILED
   fi
-  if [ "$mode" != background ];then sleep 0.5
-  elif [ -e "$base/resident-v197/bgquiet-disabled" ];then sleep 1
+  if [ "$mode" != background ];then nap 0.5
+  elif [ -e "$base/resident-v197/bgquiet-disabled" ];then nap 1
   else
    sleep 10 & bg_sleep=$!
    [ -e "$host_request" ] || [ -e "$base/resident-v197-shutdown-request" ] || wait "$bg_sleep" 2>/dev/null || :
