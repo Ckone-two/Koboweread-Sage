@@ -50,7 +50,10 @@ while [ "$owner_now" = "$started" ];do
   done
   exit 4
  fi
- if in_background;then nap 5;else nap 0.5;fi
+ # 2 s in front (2026-12-10): busybox's read takes one byte per read(2), and
+ # /proc/meminfo is generated again for each, so a 0.5 s pass cost ~1.5 % CPU.
+ # Two low samples in a row still stop Android within 4 s.
+ if in_background;then nap 5;else nap 2;fi
  owner_start
 done
 echo "NATIVE_MEMORY_MONITOR_STOP minimum_available_kib=$minimum samples=$samples"

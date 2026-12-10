@@ -580,7 +580,7 @@ resident_main(){
   echo RESIDENT_PREWARM_WEREAD;open_weread
  fi
  startup_stage interactive_ready
- df_tick=29
+ df_tick=29;reader_tick=0
  [ -e "$base/resident-v197/nap-disabled" ] || nap_init "$rdir/nap.fifo"
  while :;do
   kill -0 "$dms_pid" 2>/dev/null || { echo RESIDENT_SYSTEM_SERVER_EXITED;return 120; }
@@ -622,7 +622,12 @@ resident_main(){
    eco_tick
    df_tick=$((df_tick+1))
    if [ "$df_tick" -ge 30 ];then df_tick=0;[ "$(df -Pk "$root" | awk 'NR==2 {print $4}')" -ge 65536 ] || { echo RESIDENT_IMAGE_FREE_SPACE_BELOW_64_MIB;return 120; };fi
-   if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
+   # Every 10 s in front (5th check): /proc/PID/stat is read a byte per
+   # read(2), each one generating the file again (2026-12-10).
+   reader_tick=$((reader_tick+1))
+   if [ "$mode" = background ] || [ "$reader_tick" -ge 5 ];then reader_tick=0
+    if reader_alive;then reader_missing=0;else reader_missing=$((reader_missing+1));fi
+   fi
    [ "$reader_missing" -lt 3 ] || { echo RESIDENT_KOREADER_GONE_SHUTDOWN;[ "$mode" != foreground ] || foreground_leave || :;return 0; }
   fi
   request_word=
