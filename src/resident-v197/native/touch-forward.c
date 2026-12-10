@@ -44,6 +44,24 @@ static int keys_swapped;
 #endif
 static unsigned skipped_events;
 static unsigned rejected_events;
+#ifdef KOBO_TARGET_SAGE
+/* Control panel (2026-12-10): opened as soon as the top swipe is recognised,
+ * straight to the in-Android helper (the launcher's open-panel marker, then a
+ * helper-home request moved into lab/resident, which the helper watches with
+ * inotify) instead of through the resident loop's 0.5 s tick: ~1 s sooner. */
+static int panel_open(void){
+ const char *marker="/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/open-panel";
+ if(access("/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/weread-starting",F_OK)==0)return -1;
+ char tmp[128];struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
+ snprintf(tmp,sizeof tmp,"%s.new",marker);
+ FILE *f=fopen(tmp,"w");if(!f)return -1;
+ fprintf(f,"tf-%ld.%03ld\n",(long)t.tv_sec,t.tv_nsec/1000000);if(fclose(f)!=0 || chmod(tmp,0644)<0 || rename(tmp,marker)<0)return -1;
+ unlink("/tmp/kobo-android-runtime/lab/resident/helper-home.result");
+ f=fopen("/tmp/kobo-android-runtime/lab/resident/helper-home.tf","w");if(!f)return -1;
+ fputs("\n",f);if(fclose(f)!=0)return -1;
+ return rename("/tmp/kobo-android-runtime/lab/resident/helper-home.tf","/tmp/kobo-android-runtime/lab/resident/helper-home");
+}
+#endif
 static int request_control(const char *path,const char *reason){
  char temporary[256];if(snprintf(temporary,sizeof(temporary),"%s.%ld",path,(long)getpid())>=(int)sizeof(temporary))return -1;
  int fd=open(temporary,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0400);if(fd<0)return -1;
@@ -707,7 +725,17 @@ int main(int argc,char **argv){
     rotate_point(&rot,&x,&y);
     if(resident && !down && !hold.state && !edge.state)edge_begin(&edge,x,y,KOBO_FB_WIDTH,60*KOBO_EXIT_HOLD_SCALE,rot.applied==2,now());
     if(edge.state){
-     if(edge_move(&edge,x,y,now())==EDGE_BUFFER)continue;
+     int edge_step=edge_move(&edge,x,y,now());
+     if(edge_step==EDGE_PANEL){
+#ifdef KOBO_TARGET_SAGE
+      int opened=panel_open();
+#else
+      int opened=-1;
+#endif
+      printf("HOST_EDGE_PANEL x=%d y=%d->%d ms=%d opened=%d\n",edge.x0,edge.y0,y,(int)((now()-edge.began)*1000),opened==0);
+      continue;
+     }
+     if(edge_step==EDGE_BUFFER)continue;
      // Not a light gesture: replay from where it began, then carry on.
      if(send_event(sock,0,edge.x0,edge.y0,&sequence)<0){rc=20;goto cleanup;}
      puts("HOST_TOUCH_GESTURE_DOWN");down=1;lastx=edge.x0;lasty=edge.y0;

@@ -101,7 +101,7 @@ static int edge_move(struct edge_light *e,int x,int y,double t){
  e->x=x;e->y=y;if(y<e->ymin)e->ymin=y;if(y>e->ymax)e->ymax=y;
  if(e->state==EDGE_PENDING && e->side==2){
   int dx=abs(x-e->x0),down=y-e->y0;
-  if(down>=PANEL_SLOP && down>=2*dx){e->state=EDGE_ACTIVE;return EDGE_BUFFER;}
+  if(down>=PANEL_SLOP && down>=2*dx){e->state=EDGE_ACTIVE;e->gestures++;return EDGE_PANEL;}
   if(dx>=EDGE_SLOP || -down>=EDGE_SLOP || t-e->began>=PANEL_HOLD){e->state=EDGE_IDLE;e->flushes++;return EDGE_FLUSH;}
   return EDGE_BUFFER;
  }
@@ -126,10 +126,7 @@ static int edge_tick(struct edge_light *e,double t){
 static int edge_end(struct edge_light *e,double t){
  int state=e->state;e->state=EDGE_IDLE;
  if(state==EDGE_PENDING){e->flushes++;return EDGE_FLUSH;}
- if(state==EDGE_ACTIVE && e->side==2){
-  e->gestures++;printf("HOST_EDGE_PANEL x=%d y=%d->%d ms=%d\n",e->x0,e->y0,e->y,(int)((t-e->began)*1000));
-  return EDGE_PANEL;
- }
+ if(state==EDGE_ACTIVE && e->side==2)return 0; /* opened when the swipe was recognised */
  if(state==EDGE_ACTIVE){
   if(e->level!=e->written)edge_write(e,t);e->gestures++;
   // Where the finger went (Android pixels, y down): diagnoses swipes that

@@ -50,8 +50,10 @@ public final class HomeActivity extends Activity {
   status=new TextView(this);status.setText("准备启动测试 APK Activity…\n\n微信读书尚未启动。");status.setTextSize(20);status.setTextColor(Color.BLACK);root.addView(status);setContentView(root);
   System.out.println("APK_HOME_ONCREATE");
  }
+ // Text scale: 1 on the home and settings pages, smaller in the control panel.
+ private float ui=1f;
  private TextView button(LinearLayout parent,String text,View.OnClickListener click){
-  final TextView b=new TextView(this);b.setText(text);b.setTextSize(24);b.setGravity(Gravity.CENTER);b.setPadding(24,40,24,40);
+  final TextView b=new TextView(this);b.setText(text);b.setTextSize(24*ui);b.setGravity(Gravity.CENTER);b.setPadding(24,(int)(40*ui),24,(int)(40*ui));
   look(b,false);
   final View.OnClickListener action=click;
   b.setClickable(true);b.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
@@ -59,10 +61,10 @@ public final class HomeActivity extends Activity {
    handler.postDelayed(new Runnable(){public void run(){if(b!=openButton||!openPending)look(b,false);}},3000);
   }});
   buttons.add(b);
-  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);p.topMargin=40;parent.addView(b,p);return b;
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);p.topMargin=(int)(40*ui);parent.addView(b,p);return b;
  }
  private void residentLayout(){
-  tuningShown=false;panelShown=false;buttons.clear();
+  tuningShown=false;panelShown=false;ui=1f;buttons.clear();
   ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(48,48,48,48);
   screen.addView(root);
@@ -129,7 +131,7 @@ public final class HomeActivity extends Activity {
   return v==0?"冷":v==LIGHT_MAX[1]?"最暖":v+"";
  }
  private TextView lightStep(LinearLayout row,String label,final int i,final int delta){
-  final TextView b=new TextView(this);b.setText(label);b.setTextSize(26);b.setGravity(Gravity.CENTER);b.setPadding(0,8,0,8);look(b,false);
+  final TextView b=new TextView(this);b.setText(label);b.setTextSize(26*ui);b.setGravity(Gravity.CENTER);b.setPadding(0,8,0,8);look(b,false);
   b.setClickable(true);b.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
    if(lightWant[i]<0)return;
    // Brightness: steps of 1 up to 10 (low light matters most at night), then 5.
@@ -148,14 +150,14 @@ public final class HomeActivity extends Activity {
   if(lightWant[0]<0||lightWant[1]<0)return;
   lightSent=lightWant[0]+"-"+lightWant[1];
   for(int i=0;i<2;i++){final int k=i;
-   LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setPadding(0,i==0?36:20,0,8);
-   TextView name=new TextView(this);name.setText(LIGHT_NAMES[i]);name.setTextSize(20);name.setTextColor(Color.BLACK);
+   LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setPadding(0,(int)((i==0?36:20)*ui),0,8);
+   TextView name=new TextView(this);name.setText(LIGHT_NAMES[i]);name.setTextSize(20*ui);name.setTextColor(Color.BLACK);
    head.addView(name,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
-   lightValues[i]=new TextView(this);lightValues[i].setTextSize(20);lightValues[i].setTextColor(Color.BLACK);lightValues[i].setText(lightText(i,lightWant[i]));
+   lightValues[i]=new TextView(this);lightValues[i].setTextSize(20*ui);lightValues[i].setTextColor(Color.BLACK);lightValues[i].setText(lightText(i,lightWant[i]));
    head.addView(lightValues[i]);root.addView(head);
    LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);
    lightStep(row,"−",i,-1);
-   SeekBar bar=new SeekBar(this);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);bar.setPadding(48,40,48,40);
+   SeekBar bar=new SeekBar(this);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);bar.setPadding(48,(int)(40*ui),48,(int)(40*ui));
    android.content.res.ColorStateList black=android.content.res.ColorStateList.valueOf(Color.BLACK);
    bar.setProgressTintList(black);bar.setThumbTintList(black);bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.GRAY));
    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
@@ -167,7 +169,7 @@ public final class HomeActivity extends Activity {
    lightStep(row,"＋",i,1);
    root.addView(row);
   }
-  text(root,"也可以在屏幕右边缘上下滑调亮度，左边缘上下滑调色温。",15,8).setTextColor(0xFF333333);
+  text(root,"也可以在屏幕右边缘上下滑调亮度，左边缘上下滑调色温。",15*ui,8).setTextColor(0xFF333333);
  }
  // Back on the home page: show what the hardware has now (edge swipes, KOReader).
  private void lightRefresh(){
@@ -286,9 +288,9 @@ public final class HomeActivity extends Activity {
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px);p.topMargin=top;parent.addView(v,p);
  }
  private TextView cell(LinearLayout row,String no,String label,final View.OnClickListener click){
-  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(20,16,12,22);frame(c,false);
-  final TextView n=new TextView(this);n.setText(no);n.setTextSize(13);n.setTypeface(android.graphics.Typeface.MONOSPACE);n.setTextColor(0xFF555555);c.addView(n);
-  final TextView l=new TextView(this);l.setText(label);l.setTextSize(20);l.setTypeface(SERIF);l.setTextColor(Color.BLACK);l.setPadding(0,8,0,0);c.addView(l);
+  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(16,10,8,16);frame(c,false);
+  final TextView n=new TextView(this);n.setText(no);n.setTextSize(11);n.setTypeface(android.graphics.Typeface.MONOSPACE);n.setTextColor(0xFF555555);c.addView(n);
+  final TextView l=new TextView(this);l.setText(label);l.setTextSize(15);l.setTypeface(SERIF);l.setTextColor(Color.BLACK);l.setPadding(0,8,0,0);c.addView(l);
   c.setClickable(true);c.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
    frame(c,true);n.setTextColor(Color.WHITE);l.setTextColor(Color.WHITE);click.onClick(v);
    handler.postDelayed(new Runnable(){public void run(){frame(c,false);n.setTextColor(0xFF555555);l.setTextColor(Color.BLACK);}},3000);
@@ -296,8 +298,8 @@ public final class HomeActivity extends Activity {
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);p.leftMargin=row.getChildCount()==0?0:-3;row.addView(c,p);return l;
  }
  private void section(LinearLayout root,String no,String title){
-  rule(root,2,36);
-  TextView t=new TextView(this);t.setText("§ "+no+"　"+title);t.setTextSize(19);t.setTypeface(SERIF);t.setTextColor(Color.BLACK);t.setPadding(0,14,0,0);root.addView(t);
+  rule(root,2,24);
+  TextView t=new TextView(this);t.setText("§ "+no+"　"+title);t.setTextSize(15);t.setTypeface(SERIF);t.setTextColor(Color.BLACK);t.setPadding(0,14,0,0);root.addView(t);
  }
  private static String memAvailable(){
   try(java.io.BufferedReader r=new java.io.BufferedReader(new java.io.FileReader("/proc/meminfo"))){
@@ -306,15 +308,15 @@ public final class HomeActivity extends Activity {
   return "—";
  }
  private void panelLayout(){
-  tuningShown=false;panelShown=true;buttons.clear();shutdownArmed=0;
+  tuningShown=false;panelShown=true;ui=0.7f;buttons.clear();shutdownArmed=0;
   ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(40,32,40,40);screen.addView(root);
   LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setGravity(Gravity.BOTTOM);
   LinearLayout left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
-  clock=new TextView(this);clock.setTextSize(44);clock.setTypeface(android.graphics.Typeface.MONOSPACE);clock.setTextColor(Color.BLACK);left.addView(clock);
-  panelInfo=new TextView(this);panelInfo.setTextSize(16);panelInfo.setTextColor(Color.BLACK);left.addView(panelInfo);
+  clock=new TextView(this);clock.setTextSize(32);clock.setTypeface(android.graphics.Typeface.MONOSPACE);clock.setTextColor(Color.BLACK);left.addView(clock);
+  panelInfo=new TextView(this);panelInfo.setTextSize(13);panelInfo.setTextColor(Color.BLACK);left.addView(panelInfo);
   head.addView(left,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
-  battery=new TextView(this);battery.setTextSize(16);battery.setTypeface(android.graphics.Typeface.MONOSPACE);battery.setTextColor(Color.BLACK);battery.setGravity(Gravity.END);batteryShown=null;
+  battery=new TextView(this);battery.setTextSize(13);battery.setTypeface(android.graphics.Typeface.MONOSPACE);battery.setTextColor(Color.BLACK);battery.setGravity(Gravity.END);batteryShown=null;
   head.addView(battery);root.addView(head);
   rule(root,4,20);
   LinearLayout cmds=new LinearLayout(this);cmds.setOrientation(LinearLayout.HORIZONTAL);
@@ -323,14 +325,14 @@ public final class HomeActivity extends Activity {
   cell(cmds,"02","全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
   cell(cmds,"03","立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
   cell(cmds,"04","回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
-  status=text(root,"",15,12);status.setTextColor(0xFF333333);
+  status=text(root,"",12,8);status.setTextColor(0xFF333333);
   section(root,"1","网络");
   wifiButton=button(root,"Wi-Fi",new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
-  text(root,"关闭后仍可阅读已下载的书，也更省电。",15,10).setTextColor(0xFF333333);
+  text(root,"关闭后仍可阅读已下载的书，也更省电。",12,8).setTextColor(0xFF333333);
   section(root,"2","前光与色温");
   lightRows(root);
   section(root,"3","阅读优化");
-  text(root,accelerationText(readTuning(TUNING)),16,10).setTextColor(0xFF333333);
+  text(root,accelerationText(readTuning(TUNING)),12,8).setTextColor(0xFF333333);
   button(root,"打开阅读优化设置",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
   section(root,"4","后台");
   shutdownCell=button(root,"关闭 Android",new View.OnClickListener(){public void onClick(View v){
@@ -339,7 +341,7 @@ public final class HomeActivity extends Activity {
    request("shutdown","正在关闭 Android…");
   }});
   rule(root,2,36);
-  TextView close=new TextView(this);close.setText("—— 收起，回到书页 ——");close.setTextSize(18);close.setTypeface(android.graphics.Typeface.MONOSPACE);close.setTextColor(0xFF333333);close.setGravity(Gravity.CENTER);close.setPadding(0,36,0,36);
+  TextView close=new TextView(this);close.setText("—— 收起，回到书页 ——");close.setTextSize(14);close.setTypeface(android.graphics.Typeface.MONOSPACE);close.setTextColor(0xFF333333);close.setGravity(Gravity.CENTER);close.setPadding(0,28,0,28);
   close.setClickable(true);close.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});root.addView(close);
   setContentView(screen);
   panelStatus();
@@ -404,7 +406,7 @@ public final class HomeActivity extends Activity {
   else{residentLayout();residentStatus();}
  }
  private void tuningLayout(boolean advanced){
-  panelShown=false;
+  panelShown=false;ui=1f;
   Map<String,String> cur=readTuning(TUNING),start=readTuning(TUNING_START);
   if(start==null)start=cur;
   if(cur!=null&&!tuneLoaded){
@@ -538,7 +540,12 @@ public final class HomeActivity extends Activity {
   tuneStatus.setText(!ok?"设置还没保存好，请稍候再看。":changed?"已保存。点下面“重启微信读书”后生效。":"已保存，与当前运行的设置相同。");
  }};
  @Override public void onBackPressed(){if(panelShown){panelClose();return;}if(tuningShown){leaveTuningPage();return;}super.onBackPressed();}
- @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(tuningShown){residentLayout();residentStatus();}}
+ // The panel is laid out here, before the window is shown again: from
+ // onResume the old page was on the e-ink screen for a moment first.
+ private boolean panelFresh;
+ @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);
+  if(resident&&openPanelRequested()){panelLayout();panelFresh=true;return;}
+  if(tuningShown){residentLayout();residentStatus();}}
  private final Runnable openTimeout=new Runnable(){public void run(){
   if(!openPending)return;
   openPending=false;
@@ -568,6 +575,7 @@ public final class HomeActivity extends Activity {
  @Override protected void onResume(){super.onResume();homeResumed=true;
   for(TextView b:buttons)if(b!=openButton||!openPending)look(b,false);
   if(resident){
+   if(panelFresh){panelFresh=false;panelStatus();System.out.println("APK_RESIDENT_PANEL_READY");return;}
    if(openPanelRequested()){panelLayout();System.out.println("APK_RESIDENT_PANEL_READY");return;}
    if(openTuningRequested())tuningLayout();
    else if(panelShown){residentLayout();residentStatus();}
