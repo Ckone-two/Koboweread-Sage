@@ -679,7 +679,13 @@ int main(int argc,char **argv){
     }
     if(blocked)exit_hold_cancel(&hold);
     if(!button){
-     if(edge.state && edge_end(&edge,now())==EDGE_FLUSH){
+     int edge_result=edge.state?edge_end(&edge,now()):0;
+     if(edge_result==EDGE_PANEL){
+      // Top swipe: the host brings the launcher's control panel up.
+      if(request_control("/tmp/kobo-android-runtime/lab/interactive-panel-request","panel\n")<0)puts("HOST_PANEL_REQUEST_FAILED");
+      down=0;blocked=0;mask=0;current=0;continue;
+     }
+     if(edge_result==EDGE_FLUSH){
       // Tap or short contact on an edge: replay it now that it is over.
       if(send_event(sock,0,edge.x0,edge.y0,&sequence)<0){rc=20;goto cleanup;}
       if((edge.x!=edge.x0 || edge.y!=edge.y0) && send_event(sock,2,edge.x,edge.y,&sequence)<0){rc=20;goto cleanup;}

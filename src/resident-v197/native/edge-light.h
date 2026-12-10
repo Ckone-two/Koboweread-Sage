@@ -32,12 +32,18 @@
 #define EDGE_SPAN 1200
 #endif
 #define EDGE_HOLD 0.4
+/* Control panel (Sage, 2026-12-10): a downward swipe that starts in the top
+ * PANEL_ZONE lines (not in the exit corner, not on the right light edge)
+ * opens the launcher's control panel; anything else there is replayed. */
+#define PANEL_ZONE (30*KOBO_EXIT_HOLD_SCALE)
+#define PANEL_SLOP (70*KOBO_EXIT_HOLD_SCALE)
+#define PANEL_HOLD 0.8
 #define EDGE_WRITE_INTERVAL 0.05
 #define EDGE_SWITCHES "/mnt/onboard/.adds/kobo-android-lab/resident-v197/"
 enum { EDGE_IDLE=0,EDGE_PENDING=1,EDGE_ACTIVE=2 };
-enum { EDGE_BUFFER=1,EDGE_FLUSH=2 };
+enum { EDGE_BUFFER=1,EDGE_FLUSH=2,EDGE_PANEL=3 };
 struct edge_light {
- const char *path[2];int max[2],inverted[2]; /* 0 brightness (key side), 1 warmth */
+ const char *path[3];int max[3],inverted[3]; /* 0 brightness (key side), 1 warmth, 2 panel (top) */
  int state,side,x0,y0,x,y,ymin,ymax,start,level,written;double began,last_write;
  unsigned gestures,writes,flushes;
 };
@@ -48,6 +54,9 @@ static int edge_read(const char *path){
 static void edge_init(struct edge_light *e,int enabled){
  static const char *const mixers[]={"/sys/class/leds/aw99703-bl_FL1/color","/sys/class/backlight/lm3630a_led/color","/sys/class/backlight/tlc5947_bl/color"};
  e->state=EDGE_IDLE;
+#ifdef KOBO_PROFILE_HAS_SAGE
+ if(enabled && access(EDGE_SWITCHES "panel-disabled",F_OK))e->path[2]="panel";
+#endif
  if(!enabled || !access(EDGE_SWITCHES "edgelight-disabled",F_OK))return;
  if(!access("/sys/class/backlight/mxc_msp430.0/brightness",W_OK)){e->path[0]="/sys/class/backlight/mxc_msp430.0/brightness";e->max[0]=100;}
  if(access(EDGE_SWITCHES "edgewarmth-disabled",F_OK))
@@ -75,6 +84,9 @@ static void edge_write(struct edge_light *e,double t){
  * is upside down). The exit corner (top left, corner pixels) is no edge. */
 static int edge_begin(struct edge_light *e,int x,int y,int width,int corner,int keys_left,double t){
  int left=x<EDGE_WIDTH && !(y<corner),right=x>=width-EDGE_WIDTH;
+ if(e->path[2] && y<PANEL_ZONE && x>=corner && !right){
+  e->state=EDGE_PENDING;e->side=2;e->x0=e->x=x;e->y0=e->y=e->ymin=e->ymax=y;e->began=t;return 1;
+ }
  if(!left && !right)return 0;
  int side=left==keys_left?0:1;
  if(!e->path[side])return 0;
@@ -87,6 +99,13 @@ static void edge_follow(struct edge_light *e,double t){
 }
 static int edge_move(struct edge_light *e,int x,int y,double t){
  e->x=x;e->y=y;if(y<e->ymin)e->ymin=y;if(y>e->ymax)e->ymax=y;
+ if(e->state==EDGE_PENDING && e->side==2){
+  int dx=abs(x-e->x0),down=y-e->y0;
+  if(down>=PANEL_SLOP && down>=2*dx){e->state=EDGE_ACTIVE;return EDGE_BUFFER;}
+  if(dx>=EDGE_SLOP || -down>=EDGE_SLOP || t-e->began>=PANEL_HOLD){e->state=EDGE_IDLE;e->flushes++;return EDGE_FLUSH;}
+  return EDGE_BUFFER;
+ }
+ if(e->side==2)return EDGE_BUFFER;
  if(e->state==EDGE_PENDING){
   int dx=abs(x-e->x0),dy=abs(y-e->y0);
   if(dy>=EDGE_SLOP && dy>=2*dx){
@@ -99,7 +118,7 @@ static int edge_move(struct edge_light *e,int x,int y,double t){
 }
 /* Still finger: no new frames arrive, so the hold is also checked by time. */
 static int edge_tick(struct edge_light *e,double t){
- if(e->state!=EDGE_PENDING || t-e->began<EDGE_HOLD)return 0;
+ if(e->state!=EDGE_PENDING || t-e->began<(e->side==2?PANEL_HOLD:EDGE_HOLD))return 0;
  e->state=EDGE_IDLE;e->flushes++;return EDGE_FLUSH;
 }
 /* Release or cancel: a pending contact is replayed (release) or dropped
@@ -107,6 +126,10 @@ static int edge_tick(struct edge_light *e,double t){
 static int edge_end(struct edge_light *e,double t){
  int state=e->state;e->state=EDGE_IDLE;
  if(state==EDGE_PENDING){e->flushes++;return EDGE_FLUSH;}
+ if(state==EDGE_ACTIVE && e->side==2){
+  e->gestures++;printf("HOST_EDGE_PANEL x=%d y=%d->%d ms=%d\n",e->x0,e->y0,e->y,(int)((t-e->began)*1000));
+  return EDGE_PANEL;
+ }
  if(state==EDGE_ACTIVE){
   if(e->level!=e->written)edge_write(e,t);e->gestures++;
   // Where the finger went (Android pixels, y down): diagnoses swipes that

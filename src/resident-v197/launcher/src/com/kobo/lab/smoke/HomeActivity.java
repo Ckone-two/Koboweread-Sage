@@ -62,7 +62,7 @@ public final class HomeActivity extends Activity {
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);p.topMargin=40;parent.addView(b,p);return b;
  }
  private void residentLayout(){
-  tuningShown=false;buttons.clear();
+  tuningShown=false;panelShown=false;buttons.clear();
   ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(48,48,48,48);
   screen.addView(root);
@@ -93,7 +93,7 @@ public final class HomeActivity extends Activity {
   if(starting&&homeResumed)handler.postDelayed(startupStatus,1000);
  }
  private final Runnable startupStatus=new Runnable(){public void run(){
-  if(homeResumed&&!tuningShown)residentStatus();
+  if(homeResumed&&!tuningShown&&!panelShown)residentStatus();
  }};
  private static String accelerationText(Map<String,String> tuning){
   if(tuning==null)return "加速状态暂未就绪";
@@ -261,6 +261,101 @@ public final class HomeActivity extends Activity {
  private final TextView[] tuneBoxes=new TextView[TUNES.length],tuneNotes=new TextView[TUNES.length],displayBoxes=new TextView[DISPLAYS.length];
  private TextView tuneStatus,restartButton,compileButton;
  private long armedAt;private TextView armed;
+// Control panel (Kobo Sage, 2026-12-10): a downward swipe from the top edge
+ // while reading. The host writes a new open-panel marker and brings this
+ // launcher up; the panel shows the clock, battery and Wi-Fi, the commands
+ // (back to the book, a full refresh of it, suspend, back to KOReader), the
+ // Wi-Fi switch, front light and warmth, 阅读优化 and closing Android.
+ // First version: the whole screen (a launcher window is the input-checked
+ // one); "收起" or Back returns to the book.
+ private static final File OPEN_PANEL=new File("/data/local/tmp/kobo-resident/open-panel");
+ private boolean panelShown;private TextView clock,panelInfo,shutdownCell;private long shutdownArmed;
+ private boolean openPanelRequested(){
+  String mark=readLine(OPEN_PANEL);if(mark==null)return false;
+  File seen=new File(getFilesDir(),"open-panel.seen");
+  if(mark.equals(readLine(seen)))return false;
+  try(FileOutputStream out=new FileOutputStream(seen)){out.write((mark+"\n").getBytes("UTF-8"));}catch(Exception error){return false;}
+  System.out.println("APK_RESIDENT_OPEN_PANEL");return true;
+ }
+ private static final android.graphics.Typeface SERIF=android.graphics.Typeface.create(android.graphics.Typeface.SERIF,android.graphics.Typeface.BOLD);
+ private static void frame(View v,boolean dark){
+  GradientDrawable f=new GradientDrawable();f.setColor(dark?Color.BLACK:Color.WHITE);f.setStroke(3,Color.BLACK);v.setBackground(f);
+ }
+ private void rule(LinearLayout parent,int px,int top){
+  View v=new View(this);v.setBackgroundColor(Color.BLACK);
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px);p.topMargin=top;parent.addView(v,p);
+ }
+ private TextView cell(LinearLayout row,String no,String label,final View.OnClickListener click){
+  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(20,16,12,22);frame(c,false);
+  final TextView n=new TextView(this);n.setText(no);n.setTextSize(13);n.setTypeface(android.graphics.Typeface.MONOSPACE);n.setTextColor(0xFF555555);c.addView(n);
+  final TextView l=new TextView(this);l.setText(label);l.setTextSize(20);l.setTypeface(SERIF);l.setTextColor(Color.BLACK);l.setPadding(0,8,0,0);c.addView(l);
+  c.setClickable(true);c.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+   frame(c,true);n.setTextColor(Color.WHITE);l.setTextColor(Color.WHITE);click.onClick(v);
+   handler.postDelayed(new Runnable(){public void run(){frame(c,false);n.setTextColor(0xFF555555);l.setTextColor(Color.BLACK);}},3000);
+  }});
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);p.leftMargin=row.getChildCount()==0?0:-3;row.addView(c,p);return l;
+ }
+ private void section(LinearLayout root,String no,String title){
+  rule(root,2,36);
+  TextView t=new TextView(this);t.setText("§ "+no+"　"+title);t.setTextSize(19);t.setTypeface(SERIF);t.setTextColor(Color.BLACK);t.setPadding(0,14,0,0);root.addView(t);
+ }
+ private static String memAvailable(){
+  try(java.io.BufferedReader r=new java.io.BufferedReader(new java.io.FileReader("/proc/meminfo"))){
+   for(String line;(line=r.readLine())!=null;)if(line.startsWith("MemAvailable:")){String[] f=line.trim().split("\\s+");return (Long.parseLong(f[1])/1024)+" MB";}
+  }catch(Exception error){}
+  return "—";
+ }
+ private void panelLayout(){
+  tuningShown=false;panelShown=true;buttons.clear();shutdownArmed=0;
+  ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(40,32,40,40);screen.addView(root);
+  LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setGravity(Gravity.BOTTOM);
+  LinearLayout left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
+  clock=new TextView(this);clock.setTextSize(44);clock.setTypeface(android.graphics.Typeface.MONOSPACE);clock.setTextColor(Color.BLACK);left.addView(clock);
+  panelInfo=new TextView(this);panelInfo.setTextSize(16);panelInfo.setTextColor(Color.BLACK);left.addView(panelInfo);
+  head.addView(left,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+  battery=new TextView(this);battery.setTextSize(16);battery.setTypeface(android.graphics.Typeface.MONOSPACE);battery.setTextColor(Color.BLACK);battery.setGravity(Gravity.END);batteryShown=null;
+  head.addView(battery);root.addView(head);
+  rule(root,4,20);
+  LinearLayout cmds=new LinearLayout(this);cmds.setOrientation(LinearLayout.HORIZONTAL);
+  LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);cp.topMargin=24;root.addView(cmds,cp);
+  cell(cmds,"01","收起",new View.OnClickListener(){public void onClick(View v){panelClose();}});
+  cell(cmds,"02","全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
+  cell(cmds,"03","立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
+  cell(cmds,"04","回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
+  status=text(root,"",15,12);status.setTextColor(0xFF333333);
+  section(root,"1","网络");
+  wifiButton=button(root,"Wi-Fi",new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
+  text(root,"关闭后仍可阅读已下载的书，也更省电。",15,10).setTextColor(0xFF333333);
+  section(root,"2","前光与色温");
+  lightRows(root);
+  section(root,"3","阅读优化");
+  text(root,accelerationText(readTuning(TUNING)),16,10).setTextColor(0xFF333333);
+  button(root,"打开阅读优化设置",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
+  section(root,"4","后台");
+  shutdownCell=button(root,"关闭 Android",new View.OnClickListener(){public void onClick(View v){
+   long now=android.os.SystemClock.uptimeMillis();
+   if(now-shutdownArmed>5000){shutdownArmed=now;shutdownCell.setText("再点一次确认关闭 Android");return;}
+   request("shutdown","正在关闭 Android…");
+  }});
+  rule(root,2,36);
+  TextView close=new TextView(this);close.setText("—— 收起，回到书页 ——");close.setTextSize(18);close.setTypeface(android.graphics.Typeface.MONOSPACE);close.setTextColor(0xFF333333);close.setGravity(Gravity.CENTER);close.setPadding(0,36,0,36);
+  close.setClickable(true);close.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});root.addView(close);
+  setContentView(screen);
+  panelStatus();
+ }
+ private void panelStatus(){
+  if(!panelShown)return;
+  java.util.Calendar c=java.util.Calendar.getInstance();
+  clock.setText(String.format(java.util.Locale.ROOT,"%02d:%02d",c.get(java.util.Calendar.HOUR_OF_DAY),c.get(java.util.Calendar.MINUTE)));
+  String[] week={"日","一","二","三","四","五","六"};
+  panelInfo.setText((c.get(java.util.Calendar.MONTH)+1)+"月"+c.get(java.util.Calendar.DAY_OF_MONTH)+"日 星期"+week[c.get(java.util.Calendar.DAY_OF_WEEK)-1]+"　·　可用内存 "+memAvailable());
+  batteryRefresh();wifiRefresh();lightRefresh();
+ }
+ private void panelClose(){
+  if(VERIFIED.isFile()&&!STARTING.isFile()){if(request("resume-weread","正在回到书页…"))return;}
+  residentLayout();residentStatus();
+ }
  // KOReader's 阅读优化 menu item: the host writes a new open-tuning marker;
  // each one opens the page once (the last one seen is kept in files/).
  private static final File OPEN_TUNING=new File("/data/local/tmp/kobo-resident/open-tuning");
@@ -309,6 +404,7 @@ public final class HomeActivity extends Activity {
   else{residentLayout();residentStatus();}
  }
  private void tuningLayout(boolean advanced){
+  panelShown=false;
   Map<String,String> cur=readTuning(TUNING),start=readTuning(TUNING_START);
   if(start==null)start=cur;
   if(cur!=null&&!tuneLoaded){
@@ -441,12 +537,12 @@ public final class HomeActivity extends Activity {
   if(restartButton!=null&&restartButton.getText().toString().startsWith("正在"))return;
   tuneStatus.setText(!ok?"设置还没保存好，请稍候再看。":changed?"已保存。点下面“重启微信读书”后生效。":"已保存，与当前运行的设置相同。");
  }};
- @Override public void onBackPressed(){if(tuningShown){leaveTuningPage();return;}super.onBackPressed();}
+ @Override public void onBackPressed(){if(panelShown){panelClose();return;}if(tuningShown){leaveTuningPage();return;}super.onBackPressed();}
  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);if(tuningShown){residentLayout();residentStatus();}}
  private final Runnable openTimeout=new Runnable(){public void run(){
   if(!openPending)return;
   openPending=false;
-  if(homeResumed&&!tuningShown){
+  if(homeResumed&&!tuningShown&&!panelShown){
    look(openButton,false);residentStatus();
    if(!STARTING.isFile())status.setText("暂未返回微信读书，请重试。");
   }
@@ -471,7 +567,13 @@ public final class HomeActivity extends Activity {
  }
  @Override protected void onResume(){super.onResume();homeResumed=true;
   for(TextView b:buttons)if(b!=openButton||!openPending)look(b,false);
-  if(resident){if(openTuningRequested())tuningLayout();else if(!tuningShown)residentStatus();System.out.println("APK_RESIDENT_HOME_READY");return;}
+  if(resident){
+   if(openPanelRequested()){panelLayout();System.out.println("APK_RESIDENT_PANEL_READY");return;}
+   if(openTuningRequested())tuningLayout();
+   else if(panelShown){residentLayout();residentStatus();}
+   else if(!tuningShown)residentStatus();
+   System.out.println("APK_RESIDENT_HOME_READY");return;
+  }
   try {
    String profile=(String)Class.forName("android.os.SystemProperties").getMethod("get",String.class).invoke(null,"kobo.lab.startup.profile");
    if("reading".equals(profile)){status.setText("正在启动微信读书…");System.out.println("APK_READING_HOME_READY");return;}

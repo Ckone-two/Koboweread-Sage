@@ -342,6 +342,10 @@ eco_background(){
 }
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
+# Control panel (2026-12-10): a top swipe in front leaves
+# lab/interactive-panel-request (touch-forward); the launcher comes up and
+# shows its panel for each new open-panel marker, as for open-tuning.
+open_panel(){ read -r op_up op_rest < /proc/uptime;printf '%s\n' "$op_up" > "$marker_dir/open-panel.new";chmod 0644 "$marker_dir/open-panel.new";mv "$marker_dir/open-panel.new" "$marker_dir/open-panel";echo RESIDENT_OPEN_PANEL; }
 open_tuning(){ awk '{print $1}' /proc/uptime > "$marker_dir/open-tuning.new";chmod 0644 "$marker_dir/open-tuning.new";mv "$marker_dir/open-tuning.new" "$marker_dir/open-tuning";echo RESIDENT_OPEN_TUNING; }
 relaunch_start(){ # restart|compile
  [ -f "$base/resident-v197/relaunch.sh" ] || { echo RESIDENT_RELAUNCH_MISSING;return 1; }
@@ -638,11 +642,19 @@ resident_main(){
    set-*) tune_set "${app_word#set-}";app_word=;;
    light-*) light_set "${app_word#light-}";app_word=;;
    wifi-off|wifi-on) wifi_run "${app_word#wifi-}";app_word=;;
+   # From the panel: back to the book, then a full refresh of it, or a suspend
+   # as by a short power press (the book in front again on wake).
+   panel-refresh) if helper_request helper-resume;then nap 1.5;rm -f "$root/lab/interactive-refresh-request.tmp";printf 'refresh\n' > "$root/lab/interactive-refresh-request.tmp" && chmod 0400 "$root/lab/interactive-refresh-request.tmp" && mv "$root/lab/interactive-refresh-request.tmp" "$root/lab/interactive-refresh-request";fi;app_word=;;
+   panel-suspend) helper_request helper-resume || :;nap 1;printf 'reason=power-suspend\n' > "$root/lab/interactive-session-finish";app_word=;;
    restart|compile) relaunch_start "$app_word" && app_word=shutdown || app_word=;;
   esac
   if [ "$host_word" = shutdown ] || [ "$app_word" = shutdown ];then
    [ "$mode" != foreground ] || foreground_leave || :
    echo RESIDENT_SHUTDOWN_REQUESTED;return 0
+  fi
+  if [ "$mode" = foreground ] && [ -e "$root/lab/interactive-panel-request" ];then
+   rm -f "$root/lab/interactive-panel-request"
+   if [ ! -e "$marker_dir/weread-starting" ];then open_panel;helper_request helper-home || echo RESIDENT_OPEN_PANEL_HOME_FAILED;fi
   fi
   if [ "$mode" = foreground ];then
    [ "$app_word" != open-weread ] || open_weread
