@@ -306,6 +306,11 @@ int main(int argc,char **argv){
  unsigned standby_count=0,standby_fail=0;long long display_ticks=-2;
  {const char *v=getenv("KOBO_STANDBY_SECONDS");if(resident && v){char *e;long x=strtol(v,&e,10);if(!*e && x>=3 && x<=60){standby_on=1;standby_idle=(double)x;}}}
  if(standby_on)printf("HOST_IDLE_STANDBY_READY idle=%.0f\n",standby_idle);
+ /* Idle polling (2026-12-10, P2 battery): with nothing pressed, held or
+  * pending the loop wakes every 500 ms instead of every 100 ms, and on any
+  * input the bridge is poked (SIGUSR1, at most every 0.3 s) so it polls fast
+  * again before the page changes. Off: idlepoll-disabled (both sides). */
+ int poke_pid=0,slow_poll=resident && access("/mnt/onboard/.adds/kobo-android-lab/resident-v197/idlepoll-disabled",F_OK)!=0;double poke_last=0;
 #endif
  if(interactive){
 #ifdef KOBO_TARGET_SAGE
@@ -393,9 +398,23 @@ int main(int argc,char **argv){
    if(request_control("/tmp/kobo-android-runtime/lab/interactive-refresh-request","refresh\n")<0){rc=26;goto cleanup;}
    key_refreshed=1;key_refreshes++;puts("HOST_FORMA_KEY_REFRESH_REQUESTED");
   }
-  struct pollfd pollers[3]={{.fd=fd,.events=POLLIN},{.fd=key_fd,.events=POLLIN},{.fd=pwr_fd,.events=POLLIN}};int ready=poll(pollers,3,100);
+  struct pollfd pollers[3]={{.fd=fd,.events=POLLIN},{.fd=key_fd,.events=POLLIN},{.fd=pwr_fd,.events=POLLIN}};int poll_ms=100;
+#ifdef KOBO_TARGET_SAGE
+  if(slow_poll && !button && !down && !hold.state && !edge.state && !physical_keys.pressed && rot.wanted==rot.applied)poll_ms=500;
+#endif
+  int ready=poll(pollers,3,poll_ms);
   if(ready<0){if(errno==EINTR)continue;rc=14;break;}
   double tick=now();
+#ifdef KOBO_TARGET_SAGE
+  if(slow_poll && ready>0 && tick-poke_last>=0.3){
+   poke_last=tick;
+   if(poke_pid<=0 || kill(poke_pid,0)<0){
+    poke_pid=0;FILE *pf=fopen("/tmp/kobo-android-runtime/lab/display-poke","r");
+    if(pf){if(fscanf(pf,"%d",&poke_pid)!=1)poke_pid=0;fclose(pf);}
+   }
+   if(poke_pid>1)kill(poke_pid,SIGUSR1);
+  }
+#endif
   if(resident && button && contact_since>0 && !touch_stuck && tick-contact_since>=120){
    // A panel may stop reporting a contact that does not move: decided by time here.
    touch_stuck=1;stuck_contacts++;printf("HOST_TOUCH_STUCK held=%.0f at=%.3f\n",tick-contact_since,tick);

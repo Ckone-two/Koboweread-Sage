@@ -44,6 +44,17 @@
 #define READER_EXE "/mnt/onboard/.adds/koreader/luajit"
 static volatile sig_atomic_t interrupted;
 static void stop(int signal_number){(void)signal_number;interrupted=1;}
+#ifdef KOBO_TARGET_SAGE
+/* Idle polling (2026-12-10, P2 battery): 3 s after the last change the frame
+ * is looked at every 250 ms instead of every 20 ms. touch-forward sends
+ * SIGUSR1 on any touch or key (to the PID in DISPLAY_POKE, written only once
+ * this handler is in place), which ends the wait at once and brings the 20 ms
+ * polling back, so a page turn is not slower. Off: idlepoll-disabled. */
+static volatile sig_atomic_t poked;
+static void poke(int signal_number){(void)signal_number;poked=1;}
+#define DISPLAY_POKE "/tmp/kobo-android-runtime/lab/display-poke"
+#define IDLEPOLL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/resident-v197/idlepoll-disabled"
+#endif
 static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
 #ifdef KOBO_TARGET_SAGE
 /* Standby between page turns (2026-12-07): CLOCK_BOOTTIME runs on through a
@@ -370,6 +381,18 @@ int main(int argc,char **argv){
   partial_enabled,poll_ns/1000000,same_enabled,black_enabled);
  printf("LIVE_DISPLAY_QUALITY profile=%s text_emphasis=%d requested_reagl=%d enabled_reagl=%d device_id=%u\n",profile,text_emphasis,request_reagl,use_reagl,(unsigned)physical.device_id);
  signal(SIGINT,stop);signal(SIGTERM,stop);signal(SIGHUP,stop);
+#ifdef KOBO_TARGET_SAGE
+ long idle_poll_ns=0;double last_activity=now();
+ if(access(IDLEPOLL_DISABLED,F_OK)!=0){
+  struct sigaction sa;memset(&sa,0,sizeof sa);sa.sa_handler=poke;sigemptyset(&sa.sa_mask);
+  if(sigaction(SIGUSR1,&sa,NULL)==0){
+   FILE *pf=fopen(DISPLAY_POKE ".new","w");
+   if(pf){fprintf(pf,"%d\n",(int)getpid());fclose(pf);
+    if(rename(DISPLAY_POKE ".new",DISPLAY_POKE)==0)idle_poll_ns=250000000;}
+  }
+ }
+ printf("LIVE_DISPLAY_IDLE_POLL ms=%ld\n",idle_poll_ns/1000000);
+#endif
  unsigned char *saved_rle=0;size_t saved_rle_n=0;
  FBInkDump saved={0},check={0};int rc=10,saved_ok=0;unsigned frames=0,partials=0,full_refreshes=0,manual_refreshes=0;uint32_t last_sequence=0;double updated=0,last_full=0,deadline=now()+seconds;int refresh_pending=0;
  for(int i=0;!independent&&i<2;i++){
@@ -405,7 +428,15 @@ int main(int argc,char **argv){
  stamp_painted();
 #endif
  while(!interrupted && now()<deadline){
+#ifdef KOBO_TARGET_SAGE
+  long wait_ns=poll_ns;
+  if(poked){poked=0;last_activity=now();}
+  if(idle_poll_ns && now()-last_activity>=3.0)wait_ns=idle_poll_ns;
+  {struct timespec delay={0,wait_ns};nanosleep(&delay,NULL);}
+  if(poked){poked=0;last_activity=now();}
+#else
   struct timespec delay={0,poll_ns};nanosleep(&delay,NULL);
+#endif
 #ifdef KOBO_TARGET_SAGE
   {double g=sleep_gap();
    if(g-gap_seen>0.2){
@@ -542,7 +573,7 @@ int main(int argc,char **argv){
   REMEMBER_FRAME();
   if(fbink_wait_for_complete(fb,LAST_MARKER)<0)goto cleanup;
 #ifdef KOBO_TARGET_SAGE
-  stamp_painted();
+  stamp_painted();last_activity=now();
 #endif
   if(cfg.is_flashing){full_refreshes++;partials=0;last_full=now();if(refresh_pending)manual_refreshes++;printf("LIVE_DISPLAY_FULL_REFRESH reason=%s\n",refresh_pending?"human-buttons":frames?"periodic":"initial");}else partials++;
   refresh_pending=0;
@@ -555,6 +586,9 @@ int main(int argc,char **argv){
  }
  rc=frames?0:11;
 cleanup:
+#ifdef KOBO_TARGET_SAGE
+ unlink(DISPLAY_POKE);
+#endif
  if(saved_rle){saved.data=rle_unpack(saved_rle,saved_rle_n,saved.size);free(saved_rle);saved_rle=0;if(!saved.data)saved_ok=0,rc=12;}
  if(saved_ok){
   cfg.is_flashing=true;cfg.wfm_mode=WFM_GC16;
