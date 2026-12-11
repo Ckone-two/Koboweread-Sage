@@ -288,14 +288,13 @@ public final class HomeActivity extends Activity {
   View v=new View(this);v.setBackgroundColor(Color.BLACK);
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px);p.topMargin=top;parent.addView(v,p);
  }
- // One command: a glyph over a short label, in a hairline box.
- private void cell(LinearLayout row,String glyph,String label,final View.OnClickListener click){
-  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setGravity(Gravity.CENTER);c.setPadding(4,10,4,10);frame(c,false);
-  final TextView g=new TextView(this);g.setText(glyph);g.setTextSize(17);g.setTextColor(Color.BLACK);g.setGravity(Gravity.CENTER);c.addView(g);
-  final TextView l=new TextView(this);l.setText(label);l.setTextSize(12);l.setTextColor(Color.BLACK);l.setGravity(Gravity.CENTER);l.setPadding(0,2,0,0);c.addView(l);
+ // One command: a short label in a hairline box.
+ private void cell(LinearLayout row,String label,final View.OnClickListener click){
+  final TextView l=new TextView(this);l.setText(label);l.setTextSize(14);l.setTextColor(Color.BLACK);l.setGravity(Gravity.CENTER);l.setPadding(4,16,4,16);frame(l,false);
+  final View c=l;
   c.setClickable(true);c.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
-   frame(c,true);g.setTextColor(Color.WHITE);l.setTextColor(Color.WHITE);click.onClick(v);
-   handler.postDelayed(new Runnable(){public void run(){frame(c,false);g.setTextColor(Color.BLACK);l.setTextColor(Color.BLACK);}},3000);
+   frame(l,true);l.setTextColor(Color.WHITE);click.onClick(v);
+   handler.postDelayed(new Runnable(){public void run(){frame(l,false);l.setTextColor(Color.BLACK);}},3000);
   }});
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1);p.leftMargin=row.getChildCount()==0?0:-3;row.addView(c,p);
  }
@@ -352,10 +351,9 @@ public final class HomeActivity extends Activity {
   battery=new TextView(this);battery.setTextSize(12);battery.setTypeface(android.graphics.Typeface.MONOSPACE);battery.setTextColor(Color.BLACK);battery.setPadding(0,0,0,4);batteryShown=null;head.addView(battery);
   rule(root,3,10);
   LinearLayout cmds=panelRow(root,14);
-  cell(cmds,"▲","收起",new View.OnClickListener(){public void onClick(View v){panelClose();}});
-  cell(cmds,"◎","全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
-  cell(cmds,"◐","立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
-  cell(cmds,"◀","KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
+  cell(cmds,"全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
+  cell(cmds,"立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
+  cell(cmds,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
   panelLight(root);
   LinearLayout more=panelRow(root,14);
   wifiButton=small(more,"Wi-Fi",1.4f,new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
@@ -367,7 +365,7 @@ public final class HomeActivity extends Activity {
   }});
   status=text(root,"",11,6);status.setTextColor(0xFF333333);
   rule(root,4,4);
-  TextView rest=new TextView(this);rest.setText("点按空白处收起");rest.setTextSize(11);rest.setTextColor(0xFF777777);rest.setGravity(Gravity.CENTER_HORIZONTAL);rest.setPadding(0,20,0,0);
+  TextView rest=new TextView(this);rest.setText("上滑或点按空白处收起");rest.setTextSize(11);rest.setTextColor(0xFF777777);rest.setGravity(Gravity.CENTER_HORIZONTAL);rest.setPadding(0,20,0,0);
   rest.setClickable(true);rest.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});
   screen.addView(rest,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
   setContentView(screen);
@@ -380,6 +378,22 @@ public final class HomeActivity extends Activity {
   String[] week={"日","一","二","三","四","五","六"};
   panelInfo.setText((c.get(java.util.Calendar.MONTH)+1)+"月"+c.get(java.util.Calendar.DAY_OF_MONTH)+"日 周"+week[c.get(java.util.Calendar.DAY_OF_WEEK)-1]+" · 内存 "+memAvailable());
   batteryRefresh();wifiRefresh();lightRefresh();
+ }
+ private float swipeX,swipeY;private boolean swipeTrack;
+ @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
+  if(panelShown){
+   switch(e.getActionMasked()){
+    case android.view.MotionEvent.ACTION_DOWN:swipeX=e.getX();swipeY=e.getY();swipeTrack=true;break;
+    case android.view.MotionEvent.ACTION_POINTER_DOWN:swipeTrack=false;break;
+    case android.view.MotionEvent.ACTION_UP:
+     float up=swipeY-e.getY(),side=Math.abs(e.getX()-swipeX);
+     if(swipeTrack&&up>=150&&up>=2*side){swipeTrack=false;
+      e.setAction(android.view.MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(e);
+      System.out.println("APK_RESIDENT_PANEL_SWIPE_UP");panelClose();return true;}
+     break;
+   }
+  }
+  return super.dispatchTouchEvent(e);
  }
  private void panelClose(){
   if(VERIFIED.isFile()&&!STARTING.isFile()){if(request("resume-weread","正在回到书页…"))return;}
