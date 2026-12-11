@@ -34,8 +34,9 @@ public class HomeActivity extends Activity {
  // short flash could be missed by the e-ink refresh, so the state is held.
  private final java.util.List<TextView> buttons=new java.util.ArrayList<TextView>();
  private TextView openButton, accelerationStatus;
- private static void look(TextView b,boolean pressed){
+ private void look(TextView b,boolean pressed){
   if(b==null)return;
+  if(tocShown&&b==openButton){b.setBackgroundColor(pressed?0xFF5A5A5A:INK);b.setTextColor(Color.WHITE);return;}
   GradientDrawable frame=new GradientDrawable();frame.setColor(pressed?Color.BLACK:Color.WHITE);frame.setStroke(4,Color.BLACK);frame.setCornerRadius(12);
   b.setBackground(frame);b.setTextColor(pressed?Color.WHITE:Color.BLACK);
  }
@@ -71,22 +72,72 @@ public class HomeActivity extends Activity {
   buttons.add(b);
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);p.topMargin=(int)(40*ui);parent.addView(b,p);return b;
  }
+ // Home page (2026-12-10, after the design board "启动器"): a table of
+ // contents. Top line, title, the black 继续阅读 bar, then numbered rows
+ // with dotted leaders and their current value; all on the board's 720
+ // grid scaled to the screen.
+ private boolean tocShown,panelFromHome;private TextView homeClock,lightValue;private long tocShutdownArmed;
+ private final class Leader extends View{
+  final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+  Leader(){super(HomeActivity.this);p.setColor(MID);}
+  @Override protected void onDraw(android.graphics.Canvas c){
+   float r=Math.max(1,px(1.2f)),step=px(6),y=getHeight()-px(20);
+   for(float x=r;x<getWidth()-r;x+=step)c.drawCircle(x,y,r,p);
+  }
+ }
+ private TextView tocRow(LinearLayout root,String no,String title,String value,View.OnClickListener click){
+  LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);r.setPadding(px(4),0,px(4),0);
+  TextView n=label(no,18,android.graphics.Typeface.SERIF,MID);r.addView(n,new LinearLayout.LayoutParams(px(42),LinearLayout.LayoutParams.WRAP_CONTENT));
+  r.addView(label(title,22,SERIF,INK));
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1);lp.leftMargin=px(14);lp.rightMargin=px(14);r.addView(new Leader(),lp);
+  TextView v=label(value,14,MONO,INK);r.addView(v);
+  r.setClickable(true);r.setOnClickListener(click);
+  root.addView(r,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px(64)));
+  root.addView(hair(false,1));return v;
+ }
  private void residentLayout(){
-  tuningShown=false;panelShown=false;ui=1f;buttons.clear();
-  ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(48,48,48,48);
-  screen.addView(root);
-  text(root,"微信读书",32,0);
-  status=text(root,"",20,16);
-  battery=text(root,"",18,8);battery.setTextColor(0xFF333333);batteryShown=null;
-  openButton=button(root,"打开微信读书",new View.OnClickListener(){public void onClick(View v){openWeRead();}});
-  lightRows(root);
-  wifiButton=button(root,"Wi-Fi",new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
-  button(root,"阅读优化",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
-  accelerationStatus=text(root,"",18,20);
-  button(root,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
-  button(root,"关闭 Android",new View.OnClickListener(){public void onClick(View v){request("shutdown","正在关闭 Android…");}});
-  text(root,"双键按住 2 秒后松手，可返回启动器。",18,24);
+  tuningShown=false;panelShown=false;tocShown=true;panelFromHome=false;ui=1f;buttons.clear();tocShutdownArmed=0;wifiButton=null;
+  k=getResources().getDisplayMetrics().widthPixels/720f;
+  ScrollView screen=new ScrollView(this);screen.setBackgroundColor(Color.WHITE);screen.setFillViewport(true);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(56),px(40),px(56),px(32));
+  screen.addView(root,new ScrollView.LayoutParams(ScrollView.LayoutParams.MATCH_PARENT,ScrollView.LayoutParams.MATCH_PARENT));
+  // Top line.
+  LinearLayout top=new LinearLayout(this);top.setOrientation(LinearLayout.HORIZONTAL);top.setPadding(0,0,0,px(10));
+  TextView brand=label("WEREAD / KOBO SAGE",13,MONO,INK);brand.setLetterSpacing(0.08f);top.addView(brand,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+  homeClock=label("",13,MONO,INK);homeClock.setLetterSpacing(0.08f);top.addView(homeClock);
+  battery=label("",13,MONO,INK);battery.setLetterSpacing(0.08f);batteryShown=null;top.addView(battery);
+  root.addView(top);root.addView(hair(false,2));
+  // Title and state.
+  TextView h1=label("微信读书",52,SERIF,INK);h1.setLetterSpacing(0.06f);h1.setPadding(0,px(36),0,px(8));root.addView(h1);
+  status=label("",17,android.graphics.Typeface.SERIF,MID);root.addView(status);
+  // 继续阅读: the black bar (label left, arrow right).
+  android.widget.FrameLayout go=new android.widget.FrameLayout(this);
+  openButton=label("打开微信读书",28,SERIF,Color.WHITE);openButton.setLetterSpacing(0.1f);openButton.setGravity(Gravity.CENTER_VERTICAL);openButton.setPadding(px(28),0,px(28),0);
+  openButton.setClickable(true);openButton.setOnClickListener(new View.OnClickListener(){public void onClick(View v){look(openButton,true);openWeRead();}});
+  go.addView(openButton,new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT,android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+  TextView arrow=label("→",26,MONO,Color.WHITE);arrow.setPadding(0,0,px(28),0);
+  go.addView(arrow,new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.END|Gravity.CENTER_VERTICAL));
+  LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px(84));gp.topMargin=px(36);root.addView(go,gp);
+  look(openButton,false);
+  // Contents.
+  TextView toc=label("目　录",12,MONO,MID);toc.setLetterSpacing(0.2f);toc.setPadding(0,px(40),0,px(6));root.addView(toc);root.addView(hair(false,2));
+  wifiButton=tocRow(root,"一","网络","Wi-Fi",new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
+  lightValue=tocRow(root,"二","前光与色温","—",new View.OnClickListener(){public void onClick(View v){panelLayout();panelFromHome=true;}});
+  accelerationStatus=tocRow(root,"三","阅读优化","—",new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
+  tocRow(root,"四","返回 KOReader","Android 留在后台",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
+  final TextView[] off=new TextView[1];
+  off[0]=tocRow(root,"五","关闭 Android","点两次确认",new View.OnClickListener(){public void onClick(View v){
+   long now=android.os.SystemClock.uptimeMillis();
+   if(now-tocShutdownArmed>5000){tocShutdownArmed=now;off[0].setText("再点一次关闭");return;}
+   request("shutdown","正在关闭 Android…");}});
+  tocRow(root,"六","说明","手势",new View.OnClickListener(){public void onClick(View v){
+   new android.app.AlertDialog.Builder(HomeActivity.this).setTitle("手势").setMessage(
+    "从屏幕顶端往下滑：打开控制面板（Wi-Fi、前光、全屏刷新、休眠）。\n\n右边缘上下滑：调亮度；左边缘上下滑：调色温。\n\n按住翻页键 1 秒：全屏刷新。\n\n双键按住 2 秒后松手：回到这个主页。\n\n短按电源键：休眠；长按：回到 KOReader。")
+    .setPositiveButton("知道了",null).show();}});
+  View rest=new View(this);root.addView(rest,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
+  root.addView(hair(false,1));
+  TextView foot=label("非官方移植，免费分发，与腾讯及乐天 Kobo 无关。使用第三方客户端登录账号存在风险。",12,android.graphics.Typeface.DEFAULT,MID);
+  foot.setPadding(0,px(10),0,0);foot.setLineSpacing(0,1.4f);root.addView(foot);
   setContentView(screen);
  }
  private void residentStatus(){
@@ -97,7 +148,17 @@ public class HomeActivity extends Activity {
   openButton.setText(openPending?"正在返回…":starting?"正在打开微信读书…":ready&&"3".equals(destination)?"继续阅读":
    ready&&"2".equals(destination)?"返回书架":"打开微信读书");
   openButton.setEnabled(!starting&&!openPending);
-  accelerationStatus.setText(accelerationText(readTuning(TUNING)));
+  Map<String,String> tuning=readTuning(TUNING);
+  if(tocShown){
+   String d=tuning==null?null:tuning.get("display");
+   accelerationStatus.setText(("classic".equals(d)?"标准":"reagl".equals(d)?"REAGL":"reagl-text".equals(d)?"REAGL+":"—")
+    +(tuning!=null&&tuning.containsKey("idle-suspend-seconds")?" · 休眠 "+(idleSeconds(tuning)/60)+" min":""));
+   Map<String,String> fl=readTuning(FRONTLIGHT);
+   int w=fl==null?-1:lightRead(fl,"white",LIGHT_MAX[0]),c=fl==null?-1:lightRead(fl,"warmth",LIGHT_MAX[1]);
+   lightValue.setText(w<0?"—":"亮度 "+w+" · 色温 "+c);
+   java.util.Calendar cal=java.util.Calendar.getInstance();
+   homeClock.setText(String.format(java.util.Locale.ROOT,"%02d:%02d · ",cal.get(java.util.Calendar.HOUR_OF_DAY),cal.get(java.util.Calendar.MINUTE)));
+  }else accelerationStatus.setText(accelerationText(tuning));
   lightRefresh();batteryRefresh();wifiRefresh();
   handler.removeCallbacks(startupStatus);
   if(starting&&homeResumed)handler.postDelayed(startupStatus,1000);
@@ -202,7 +263,7 @@ public class HomeActivity extends Activity {
   if(panelShown&&wifiOn!=null){panelWifi();return;}
   if(wifiButton==null)return;
   String w=readLine(WIFI_STATE);
-  String text=panelShown?("on".equals(w)?"Wi-Fi 开 · 点按关":"off".equals(w)?"Wi-Fi 关 · 点按开":"busy".equals(w)?"Wi-Fi 连接中…":"Wi-Fi"):"on".equals(w)?"Wi-Fi：已开启（点按关闭，更省电）":"off".equals(w)?"Wi-Fi：已关闭（点按开启）":"busy".equals(w)?"Wi-Fi：正在连接…（点按关闭）":"Wi-Fi";
+  String text=tocShown?("on".equals(w)?"Wi-Fi 开启":"off".equals(w)?"已关闭 · 省电":"busy".equals(w)?"正在连接…":"—"):panelShown?("on".equals(w)?"Wi-Fi 开 · 点按关":"off".equals(w)?"Wi-Fi 关 · 点按开":"busy".equals(w)?"Wi-Fi 连接中…":"Wi-Fi"):"on".equals(w)?"Wi-Fi：已开启（点按关闭，更省电）":"off".equals(w)?"Wi-Fi：已关闭（点按开启）":"busy".equals(w)?"Wi-Fi：正在连接…（点按关闭）":"Wi-Fi";
   if(!text.equals(wifiShown)){wifiShown=text;wifiButton.setText(text);}
  }
  private void wifiToggle(){
@@ -222,6 +283,7 @@ public class HomeActivity extends Activity {
   String text="";
   if(b!=null&&b.get("capacity")!=null){
    String s=b.get("status")==null?"":b.get("status");
+   if(tocShown)text="BAT "+b.get("capacity")+"%"+("Charging".equals(s)?" +":"");else
    if(panelShown)text="BAT  "+b.get("capacity")+"%  "+("Charging".equals(s)?"充电":"Full".equals(s)?"已满":"放电");else
    text="电量 "+b.get("capacity")+"%"+("Charging".equals(s)?"，充电中":"Full".equals(s)?"，已充满":"Not charging".equals(s)?"，已接电源":"");
   }
@@ -229,7 +291,7 @@ public class HomeActivity extends Activity {
   handler.removeCallbacks(batteryTick);
   if(homeResumed&&!tuningShown)handler.postDelayed(batteryTick,30000);
  }
- private final Runnable batteryTick=new Runnable(){public void run(){if(homeResumed&&!tuningShown)batteryRefresh();}};
+ private final Runnable batteryTick=new Runnable(){public void run(){if(homeResumed&&tocShown){residentStatus();return;}if(homeResumed&&!tuningShown)batteryRefresh();}};
  private void lightSend(){handler.removeCallbacks(lightSender);handler.post(lightSender);}
  private final Runnable lightSender=new Runnable(){public void run(){
   String w=lightWant[0]+"-"+lightWant[1];
@@ -416,7 +478,7 @@ public class HomeActivity extends Activity {
   grid.addView(c,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));grid.addView(hair(true,1));return v;
  }
  private void panelLayout(){
-  tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
+  tocShown=false;tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
   k=getResources().getDisplayMetrics().widthPixels/720f;
   LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(panelOnly()?Color.TRANSPARENT:Color.WHITE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(32),px(22),px(32),0);root.setBackgroundColor(Color.WHITE);screen.addView(root);
@@ -506,6 +568,7 @@ public class HomeActivity extends Activity {
   return super.dispatchTouchEvent(e);
  }
  private void panelClose(){
+  if(!panelOnly()&&panelFromHome){panelFromHome=false;residentLayout();residentStatus();return;}
   if(panelOnly()){panelShown=false;finish();overridePendingTransition(0,0);System.out.println("APK_PANEL_CLOSED");return;}
   if(VERIFIED.isFile()&&!STARTING.isFile()){if(request("resume-weread","正在回到书页…"))return;}
   residentLayout();residentStatus();
@@ -559,7 +622,7 @@ public class HomeActivity extends Activity {
   else{residentLayout();residentStatus();}
  }
  private void tuningLayout(boolean advanced){
-  panelShown=false;ui=1f;
+  panelShown=false;tocShown=false;ui=1f;
   Map<String,String> cur=readTuning(TUNING),start=readTuning(TUNING_START);
   if(start==null)start=cur;
   if(cur!=null&&!tuneLoaded){

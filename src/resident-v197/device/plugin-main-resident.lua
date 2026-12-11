@@ -267,15 +267,159 @@ function WeReadLab:closeProgress()
         self.progress_widget = nil
     end
 end
-function WeReadLab:showStartupCard(phase)
-    self:closeProgress()
-    self.progress_phase = phase
-    self.progress_widget = InfoMessage:new {
-        text = "微信读书\n\n" .. (phases[phase] or "正在准备运行环境。")
-            .. "\n\n首次登录后，请等待书架同步和书籍下载。",
-        dismiss_callback = function() self.progress_widget = nil; self.show_progress = false end,
+-- Startup screen (2026-12-10, after the design board "启动"): a full page
+-- with the share done, a 20-segment bar, the remaining time and the five
+-- steps. The share is estimated from the phase and the time since the start
+-- (measured: Android has the screen about 15 s after the start).
+local STARTUP_SECONDS = 15
+local startup_steps = {
+    { "runtime_begin", "准备运行环境", 3 },
+    { "framework_begin", "启动 Android 系统", 20 },
+    { "app_launch_begin", "打开微信读书", 78 },
+    { "resident_home_ready", "接入屏幕与触控", 88 },
+    { nil, "回到上次阅读的位置", 97 },
+}
+local function startupShare(phase, started)
+    local index = 1
+    for i, step in ipairs(startup_steps) do if step[1] == phase then index = i end end
+    local uptime = tonumber((read("/proc/uptime") or ""):match("^([%d.]+)"))
+    local elapsed = (uptime and started and uptime > started) and (uptime - started) or 0
+    local floor, cap = startup_steps[index][3], startup_steps[index + 1][3] - 1
+    local share = math.floor(elapsed / STARTUP_SECONDS * 100)
+    share = math.max(floor, math.min(cap, share))
+    local left = math.ceil(STARTUP_SECONDS - elapsed)
+    return share, index, left >= 1 and ("约 " .. left .. " 秒") or "请稍候"
+end
+local function startupPage(phase, started, on_tap)
+    local Blitbuffer = require("ffi/blitbuffer")
+    local Font = require("ui/font")
+    local Geom = require("ui/geometry")
+    local GestureRange = require("ui/gesturerange")
+    local InputContainer = require("ui/widget/container/inputcontainer")
+    local FrameContainer = require("ui/widget/container/framecontainer")
+    local LeftContainer = require("ui/widget/container/leftcontainer")
+    local RightContainer = require("ui/widget/container/rightcontainer")
+    local BottomContainer = require("ui/widget/container/bottomcontainer")
+    local OverlapGroup = require("ui/widget/overlapgroup")
+    local VerticalGroup = require("ui/widget/verticalgroup")
+    local HorizontalGroup = require("ui/widget/horizontalgroup")
+    local VerticalSpan = require("ui/widget/verticalspan")
+    local TextWidget = require("ui/widget/textwidget")
+    local TextBoxWidget = require("ui/widget/textboxwidget")
+    local LineWidget = require("ui/widget/linewidget")
+    local Widget = require("ui/widget/widget")
+    local Screen = Device.screen
+    local W, H = Screen:getWidth(), Screen:getHeight()
+    -- Board pixels (720 wide) to screen pixels, and to KOReader font sizes
+    -- (Font:getFace scales its size by Screen:scaleBySize).
+    local k = W / 720
+    local function px(v) return math.max(1, math.floor(v * k + 0.5)) end
+    local font_scale = Screen:scaleBySize(1000) / 1000
+    local function face(name, size) return Font:getFace(name, math.floor(size * k / font_scale + 0.5)) end
+    local ink, mid = Blitbuffer.COLOR_BLACK, Blitbuffer.Color8(0x5a)
+    local share, current, left = startupShare(phase, started)
+    local function text(value, name, size, color, bold)
+        return TextWidget:new { text = value, face = face(name, size), fgcolor = color or ink, bold = bold }
+    end
+    local function rule(thick, width)
+        return LineWidget:new { background = ink, dimen = Geom:new { w = width, h = px(thick) } }
+    end
+    local inner = W - px(80) * 2
+    -- The bar: a 1.5 px frame, 20 segments, one per 5 %.
+    local Bar = Widget:extend {}
+    function Bar:getSize() return Geom:new { w = inner, h = px(18) } end
+    function Bar:paintTo(bb, x, y)
+        local w, h, b, pad = inner, px(18), px(1.5), px(2)
+        self.dimen = Geom:new { x = x, y = y, w = w, h = h }
+        bb:paintRect(x, y, w, h, ink)
+        bb:paintRect(x + b, y + b, w - 2 * b, h - 2 * b, Blitbuffer.COLOR_WHITE)
+        local n, gap = 20, pad
+        local seg = (w - 2 * b - 2 * pad - (n - 1) * gap) / n
+        for i = 0, math.floor(share / 5) - 1 do
+            bb:paintRect(x + b + pad + math.floor(i * (seg + gap)), y + b + pad, math.floor(seg), h - 2 * b - 2 * pad, ink)
+        end
+    end
+    local big = HorizontalGroup:new { align = "bottom",
+        text(tostring(share), "infont", 72, ink),
+        text("%", "infont", 32, ink),
     }
-    UIManager:show(self.progress_widget)
+    local head_row = OverlapGroup:new { dimen = Geom:new { w = inner, h = big:getSize().h },
+        LeftContainer:new { dimen = Geom:new { w = inner, h = big:getSize().h }, big },
+        RightContainer:new { dimen = Geom:new { w = inner, h = big:getSize().h },
+            VerticalGroup:new { VerticalSpan:new { width = big:getSize().h - px(22) }, text(left, "infont", 14, mid) } },
+    }
+    local steps = VerticalGroup:new { align = "left", rule(2, inner) }
+    for i, step in ipairs(startup_steps) do
+        local done, now = i < current, i == current
+        local color = (done or now) and ink or mid
+        local row_h = px(46)
+        table.insert(steps, HorizontalGroup:new { align = "center",
+            LeftContainer:new { dimen = Geom:new { w = px(44), h = row_h }, text(tostring(i), "infont", 13, mid) },
+            LeftContainer:new { dimen = Geom:new { w = inner - px(44) - px(72), h = row_h }, text(step[2], "cfont", 17, color, now) },
+            RightContainer:new { dimen = Geom:new { w = px(72), h = row_h }, text(done and "完成" or now and "进行中" or "—", "cfont", 13, color, now) },
+        })
+        table.insert(steps, rule(1, inner))
+    end
+    local top = VerticalGroup:new { align = "left",
+        text("COLD START", "infont", 13, mid),
+        VerticalSpan:new { width = px(10) },
+        text("正在打开微信读书", "cfont", 40, ink, true),
+        VerticalSpan:new { width = px(56) },
+        head_row,
+        VerticalSpan:new { width = px(16) },
+        Bar:new {},
+        VerticalSpan:new { width = px(48) },
+        steps,
+    }
+    local note = TextBoxWidget:new {
+        text = "首次登录后，请等待书架同步和书籍下载。\n休眠超过 8 分钟后后台会自动关闭以省电，重新打开大约需要 15 秒。",
+        face = face("cfont", 13), fgcolor = mid, width = inner,
+    }
+    local page = InputContainer:new { dimen = Geom:new { x = 0, y = 0, w = W, h = H }, covers_fullscreen = true,
+        FrameContainer:new { width = W, height = H, padding = 0, bordersize = 0, background = Blitbuffer.COLOR_WHITE,
+            OverlapGroup:new { dimen = Geom:new { w = W, h = H },
+                FrameContainer:new { padding = 0, bordersize = 0, padding_top = px(120), padding_left = px(80), top },
+                BottomContainer:new { dimen = Geom:new { w = W, h = H - px(48) },
+                    FrameContainer:new { padding = 0, bordersize = 0, padding_left = px(80), note } },
+            },
+        },
+    }
+    page.ges_events = { Tap = { GestureRange:new { ges = "tap", range = page.dimen } } }
+    function page:onTap() on_tap(); return true end
+    return page
+end
+function WeReadLab:showStartupCard(phase)
+    local value = read(base .. "v197-launch.state") or ""
+    local started = tonumber(value:match("\nstarted_uptime=([%d.]+)\n"))
+    if self.progress_widget and self.progress_widget.startup_page and self.progress_phase == phase
+        and self.progress_share == startupShare(phase, started) then return end
+    local shown = self.progress_widget and self.progress_widget.startup_page and self.progress_widget
+    local ok, page = pcall(startupPage, phase, started, function()
+        self:closeProgress(); self.show_progress = false
+    end)
+    self.progress_phase = phase
+    self.progress_share = startupShare(phase, started)
+    -- Already on screen: swap its content and repaint in place (no close,
+    -- which would show KOReader underneath for a moment).
+    if ok and shown then
+        shown[1] = page[1]
+        UIManager:setDirty(shown, "ui")
+        return
+    end
+    self:closeProgress()
+    if not ok then
+        logger.warn("WeReadLab197 startup page failed", page)
+        self.progress_widget = InfoMessage:new {
+            text = "微信读书\n\n" .. (phases[phase] or "正在准备运行环境。")
+                .. "\n\n首次登录后，请等待书架同步和书籍下载。",
+            dismiss_callback = function() self.progress_widget = nil; self.show_progress = false end,
+        }
+        UIManager:show(self.progress_widget)
+        return
+    end
+    page.startup_page = true
+    self.progress_widget = page
+    UIManager:show(page, "full")
 end
 function WeReadLab:showStartupFailure()
     local ButtonDialog = require("ui/widget/buttondialog")
@@ -315,7 +459,8 @@ function WeReadLab:updateProgress()
         return
     end
     local phase = (read(base .. "v197-launch.state") or ""):match("\nphase=([%a_]+)\n")
-    if self.progress_widget and self.progress_phase == phase then return end
+    -- The startup page also moves on within a phase (its share and time).
+    if self.progress_widget and self.progress_phase == phase and not self.progress_widget.startup_page then return end
     self:showStartupCard(phase)
 end
 -- Edge swipes in Android set the light behind KOReader's back, and KOReader
