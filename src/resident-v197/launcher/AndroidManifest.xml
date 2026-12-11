@@ -4,7 +4,7 @@
     <application android:name=".ProbeApplication" android:label="Kobo Activity Probe"
         android:persistent="false" android:directBootAware="true" android:allowBackup="false"
         android:hardwareAccelerated="false">
-        <activity android:name=".HomeActivity" android:exported="true" android:directBootAware="true" android:launchMode="singleTask" android:taskAffinity="com.kobo.lab.home">
+        <activity android:name=".HomeActivity" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="true" android:directBootAware="true" android:launchMode="singleTask" android:taskAffinity="com.kobo.lab.home">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
         <activity android:name=".ProbeActivity" android:exported="true" android:directBootAware="true">
