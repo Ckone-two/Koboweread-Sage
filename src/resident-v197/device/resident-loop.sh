@@ -213,6 +213,9 @@ wifi_run(){ # off | on
  [ -z "$kp" ] || we=$(tr '\0' '\n' < "/proc/$kp/environ" 2>/dev/null | grep -E '^(INTERFACE|WIFI_MODULE|PLATFORM|PRODUCT)=[A-Za-z0-9_.-]+$' || :)
  echo "RESIDENT_WIFI_REQUEST $1"
  (
+  # Not the nap FIFO's descriptor: wpa_supplicant (a daemon started here)
+  # kept it, which kept the lab image busy at shutdown (2026-12-10, exit 4).
+  exec 9<&-
   cd /mnt/onboard/.adds/koreader || exit 1
   export INTERFACE=wlan0 WIFI_MODULE=8821cs PLATFORM=b300-ntx PRODUCT=cadmus
   for kv in $we;do export "$kv";done
