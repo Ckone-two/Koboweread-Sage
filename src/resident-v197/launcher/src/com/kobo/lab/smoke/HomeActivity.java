@@ -351,6 +351,8 @@ public class HomeActivity extends Activity {
  private final class Meter extends SeekBar{
   final String[] scale;final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
   Meter(String[] scale){super(HomeActivity.this);this.scale=scale;setThumb(null);setBackground(null);setPadding(0,0,0,0);setThumbOffset(0);setSplitTrack(false);setProgressDrawable(new android.graphics.drawable.ColorDrawable(0));}
+  // The track is drawn here, not by a drawable: redraw on every change.
+  @Override public synchronized void setProgress(int p){super.setProgress(p);invalidate();}
   @Override protected synchronized void onDraw(android.graphics.Canvas c){
    float w=getWidth(),top=px(14),h=px(14),line=Math.max(1,px(1.5f));
    ink.setStyle(android.graphics.Paint.Style.FILL);ink.setColor(INK);
@@ -377,7 +379,7 @@ public class HomeActivity extends Activity {
    stepKey(row,"−",i,-1);
    Meter bar=new Meter(scales[i]);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);
    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-    public void onProgressChanged(SeekBar b,int v,boolean user){if(user){lightWant[k2]=v;lightValues[k2].setText(""+v);}}
+    public void onProgressChanged(SeekBar b,int v,boolean user){b.invalidate();if(user){lightWant[k2]=v;lightValues[k2].setText(""+v);}}
     public void onStartTrackingTouch(SeekBar b){}
     public void onStopTrackingTouch(SeekBar b){lightWant[k2]=b.getProgress();lightValues[k2].setText(""+lightWant[k2]);lightSend();}
    });
