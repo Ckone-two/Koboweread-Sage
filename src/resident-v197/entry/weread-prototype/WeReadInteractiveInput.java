@@ -46,12 +46,24 @@ public final class WeReadInteractiveInput {
    }
   }catch(Exception error){System.out.println("WEREAD_HOME_DESTINATION_WRITE_FAILED");}
   Intent home=new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setClassName("com.kobo.lab.smoke","com.kobo.lab.smoke.HomeActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+  startAsSystem(home);
+  System.out.println("WEREAD_RESIDENT_HOME_STARTED");
+ }
+ // Control panel (2026-12-10): the launcher's translucent PanelActivity over
+ // the book (same stack, so the page stays drawn underneath). Only from WeRead.
+ private static void startPanel(LiveFocusClient live) throws Exception {
+  int kind=live.query();
+  if(kind!=2 && kind!=3)throw new IllegalStateException("WeRead not in front: "+kind);
+  startAsSystem(new Intent().setClassName("com.kobo.lab.smoke","com.kobo.lab.smoke.PanelActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_NO_ANIMATION));
+  System.out.println("WEREAD_RESIDENT_PANEL_STARTED");
+ }
+ private static void startAsSystem(Intent home) throws Exception {
   // Same call as the verified WeRead launch: no caller application record.
   Object manager=Class.forName("android.app.ActivityManagerNative").getMethod("getDefault").invoke(null);
   Method start=null;for(Method candidate:Class.forName("android.app.IActivityManager").getMethods())if(candidate.getName().equals("startActivityAsUser") && candidate.getParameterTypes().length==11){start=candidate;break;}
   if(start==null)throw new NoSuchMethodException("startActivityAsUser");
   Object code=start.invoke(manager,null,"android",home,null,null,null,0,0,null,null,0);
-  System.out.println("WEREAD_RESIDENT_HOME_STARTED code="+code);
+  if(!(code instanceof Integer) || (Integer)code<0)throw new IllegalStateException("startActivity returned "+code);
  }
  private static void handleRequest(Context context,LiveFocusClient liveFocus,String name){
   File request=new File("/lab/resident/"+name);String text=null;
@@ -78,6 +90,8 @@ public final class WeReadInteractiveInput {
      answer(name,"ok");return;
     }
     throw new IllegalStateException("WeRead task unavailable");
+   }else if("helper-panel".equals(name)){
+    startPanel(liveFocus);
    }else if("helper-home".equals(name)){
     // 阅读优化 from the KOReader menu (2026-11-11): the launcher on top; it
     // opens its settings page from the host's open-tuning marker.
@@ -188,7 +202,7 @@ public final class WeReadInteractiveInput {
   if(resident){
    final Context requestContext=context;
    requests=new android.os.FileObserver("/lab/resident",android.os.FileObserver.MOVED_TO){public void onEvent(int event,String name){
-    if("helper-launch".equals(name) || "helper-seg".equals(name) || "helper-home".equals(name) || "helper-resume".equals(name))handleRequest(requestContext,live,name);}};
+    if("helper-launch".equals(name) || "helper-seg".equals(name) || "helper-home".equals(name) || "helper-resume".equals(name) || "helper-panel".equals(name))handleRequest(requestContext,live,name);}};
    requests.startWatching();
    System.out.println("WEREAD_HELPER_REQUESTS_READY");
   }

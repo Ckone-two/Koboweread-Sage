@@ -46,20 +46,15 @@ static unsigned skipped_events;
 static unsigned rejected_events;
 #ifdef KOBO_TARGET_SAGE
 /* Control panel (2026-12-10): opened as soon as the top swipe is recognised,
- * straight to the in-Android helper (the launcher's open-panel marker, then a
- * helper-home request moved into lab/resident, which the helper watches with
- * inotify) instead of through the resident loop's 0.5 s tick: ~1 s sooner. */
+ * straight to the in-Android helper (a helper-panel request moved into
+ * lab/resident, which the helper watches with inotify; it starts the
+ * launcher's translucent PanelActivity over the book). */
 static int panel_open(void){
- const char *marker="/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/open-panel";
  if(access("/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/weread-starting",F_OK)==0)return -1;
- char tmp[128];struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);
- snprintf(tmp,sizeof tmp,"%s.new",marker);
- FILE *f=fopen(tmp,"w");if(!f)return -1;
- fprintf(f,"tf-%ld.%03ld\n",(long)t.tv_sec,t.tv_nsec/1000000);if(fclose(f)!=0 || chmod(tmp,0644)<0 || rename(tmp,marker)<0)return -1;
- unlink("/tmp/kobo-android-runtime/lab/resident/helper-home.result");
- f=fopen("/tmp/kobo-android-runtime/lab/resident/helper-home.tf","w");if(!f)return -1;
+ unlink("/tmp/kobo-android-runtime/lab/resident/helper-panel.result");
+ FILE *f=fopen("/tmp/kobo-android-runtime/lab/resident/helper-panel.tf","w");if(!f)return -1;
  fputs("\n",f);if(fclose(f)!=0)return -1;
- return rename("/tmp/kobo-android-runtime/lab/resident/helper-home.tf","/tmp/kobo-android-runtime/lab/resident/helper-home");
+ return rename("/tmp/kobo-android-runtime/lab/resident/helper-panel.tf","/tmp/kobo-android-runtime/lab/resident/helper-panel");
 }
 #endif
 static int request_control(const char *path,const char *reason){

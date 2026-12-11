@@ -18,7 +18,7 @@ import java.util.Map;
 /** A real minimal HOME destination for the lifecycle experiment. With the
  * resident marker present it is the resident launcher: it opens WeRead and
  * asks the host to hand the screen back to KOReader or to stop Android. */
-public final class HomeActivity extends Activity {
+public class HomeActivity extends Activity {
  private static final File RESIDENT=new File("/data/local/tmp/kobo-resident/enabled");
  private static final File VERIFIED=new File("/data/local/tmp/kobo-resident/weread-verified");
  // Written by the host from the first (verified) WeRead launch of a residency
@@ -41,8 +41,16 @@ public final class HomeActivity extends Activity {
  }
  private boolean scheduled,launched,leftHome,resident;
  private TextView status;
+ // PanelActivity (2026-12-10): the control panel alone, in a translucent
+ // window over the book; closing it finishes it and the book is in front.
+ protected boolean panelOnly(){return false;}
  @Override public void onCreate(Bundle state){
   setTheme(android.R.style.Theme_Material_Light_NoActionBar);super.onCreate(state);
+  if(panelOnly()){
+   getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+   getWindow().setFormat(android.graphics.PixelFormat.TRANSLUCENT);getWindow().setWindowAnimations(0);
+   resident=true;panelLayout();System.out.println("APK_PANEL_ONCREATE");return;
+  }
   resident=RESIDENT.isFile();
   if(resident){residentLayout();System.out.println("APK_HOME_ONCREATE resident=1");return;}
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(Color.WHITE);root.setPadding(32,48,32,32);
@@ -406,8 +414,8 @@ public final class HomeActivity extends Activity {
  private void panelLayout(){
   tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
   k=getResources().getDisplayMetrics().widthPixels/720f;
-  LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(Color.WHITE);
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(32),px(22),px(32),0);screen.addView(root);
+  LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(panelOnly()?Color.TRANSPARENT:Color.WHITE);
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(32),px(22),px(32),0);root.setBackgroundColor(Color.WHITE);screen.addView(root);
   // Head: clock and date; battery and network, right aligned.
   LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setGravity(Gravity.BOTTOM);head.setPadding(0,0,0,px(14));
   LinearLayout left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
@@ -420,9 +428,13 @@ public final class HomeActivity extends Activity {
   head.addView(right);root.addView(head);
   // Commands.
   LinearLayout cmds=new LinearLayout(this);cmds.setOrientation(LinearLayout.HORIZONTAL);int f=Math.max(1,px(1.5f));cmds.setPadding(f,f,f,f);cmds.setBackground(box(Color.WHITE,1.5f));
-  command(cmds,0,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
-  command(cmds,1,"全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
-  command(cmds,2,"立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
+  command(cmds,0,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){if(request("background","正在返回 KOReader…")&&panelOnly())panelClose();}});
+  command(cmds,1,"全屏刷新",new View.OnClickListener(){public void onClick(View v){
+   if(panelOnly()){if(request("refresh-after","正在全屏刷新…"))panelClose();return;}
+   request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
+  command(cmds,2,"立即休眠",new View.OnClickListener(){public void onClick(View v){
+   if(panelOnly()){if(request("suspend-after","正在休眠…"))panelClose();return;}
+   request("panel-suspend","正在休眠…");}});
   command(cmds,3,"关闭 Android",new View.OnClickListener(){public void onClick(View v){
    long now=android.os.SystemClock.uptimeMillis();
    if(now-shutdownArmed>5000){shutdownArmed=now;cmdLabels[3].setText("再点确认");status.setText("5 秒内再点一次，关闭 Android。");return;}
@@ -490,6 +502,7 @@ public final class HomeActivity extends Activity {
   return super.dispatchTouchEvent(e);
  }
  private void panelClose(){
+  if(panelOnly()){panelShown=false;finish();overridePendingTransition(0,0);System.out.println("APK_PANEL_CLOSED");return;}
   if(VERIFIED.isFile()&&!STARTING.isFile()){if(request("resume-weread","正在回到书页…"))return;}
   residentLayout();residentStatus();
  }
@@ -538,6 +551,7 @@ public final class HomeActivity extends Activity {
  private void tuningLayout(){tuningLayout(false);}
  private void leaveTuningPage(){
   if(advancedShown)tuningLayout();
+  else if(panelOnly())panelLayout();
   else{residentLayout();residentStatus();}
  }
  private void tuningLayout(boolean advanced){
@@ -679,6 +693,7 @@ public final class HomeActivity extends Activity {
  // onResume the old page was on the e-ink screen for a moment first.
  private boolean panelFresh;
  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);
+  if(panelOnly()){if(!panelShown)panelLayout();return;}
   if(resident&&openPanelRequested()){panelLayout();panelFresh=true;return;}
   if(tuningShown){residentLayout();residentStatus();}}
  private final Runnable openTimeout=new Runnable(){public void run(){
@@ -709,6 +724,7 @@ public final class HomeActivity extends Activity {
  }
  @Override protected void onResume(){super.onResume();homeResumed=true;
   for(TextView b:buttons)if(b!=openButton||!openPending)look(b,false);
+  if(panelOnly()){if(panelShown)panelStatus();System.out.println("APK_PANEL_READY");return;}
   if(resident){
    if(panelFresh){panelFresh=false;panelStatus();System.out.println("APK_RESIDENT_PANEL_READY");return;}
    if(openPanelRequested()){panelLayout();System.out.println("APK_RESIDENT_PANEL_READY");return;}

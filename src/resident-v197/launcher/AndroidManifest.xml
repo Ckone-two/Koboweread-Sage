@@ -7,6 +7,7 @@
         <activity android:name=".HomeActivity" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:exported="true" android:directBootAware="true" android:launchMode="singleTask" android:taskAffinity="com.kobo.lab.home">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.HOME" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
+        <activity android:name=".PanelActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="true" android:directBootAware="true" android:launchMode="singleTask" android:taskAffinity="com.kobo.lab.panel" android:excludeFromRecents="true" />
         <activity android:name=".ProbeActivity" android:exported="true" android:directBootAware="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>

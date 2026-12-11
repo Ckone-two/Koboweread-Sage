@@ -82,7 +82,9 @@ public final class LiveFocusService extends Binder {
    // Resident launcher: the fixed private HOME of the lab image (kind 4).
    else if(window!=null && handle!=null && !paused.getBoolean(handle) && visible.getBoolean(handle) && owner.getInt(window)==10000){
     WindowManager.LayoutParams a=(WindowManager.LayoutParams)attrs.get(window);
-    if("com.kobo.lab.smoke".equals(a.packageName) && "com.kobo.lab.smoke/com.kobo.lab.smoke.HomeActivity".equals(String.valueOf(a.getTitle())))result=4;
+    String title=String.valueOf(a.getTitle());
+    // The control panel (2026-12-10): a translucent window of the same app over the book.
+    if("com.kobo.lab.smoke".equals(a.packageName) && ("com.kobo.lab.smoke/com.kobo.lab.smoke.HomeActivity".equals(title) || "com.kobo.lab.smoke/com.kobo.lab.smoke.PanelActivity".equals(title)))result=4;
    }
    if(window!=previousWindow || result!=previousKind){
     if(generation==Long.MAX_VALUE)throw new IllegalStateException("Focus generation exhausted");

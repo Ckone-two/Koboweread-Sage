@@ -646,6 +646,9 @@ resident_main(){
    # as by a short power press (the book in front again on wake).
    panel-refresh) if helper_request helper-resume;then nap 1.5;rm -f "$root/lab/interactive-refresh-request.tmp";printf 'refresh\n' > "$root/lab/interactive-refresh-request.tmp" && chmod 0400 "$root/lab/interactive-refresh-request.tmp" && mv "$root/lab/interactive-refresh-request.tmp" "$root/lab/interactive-refresh-request";fi;app_word=;;
    panel-suspend) helper_request helper-resume || :;nap 1;printf 'reason=power-suspend\n' > "$root/lab/interactive-session-finish";app_word=;;
+   # From the panel over the book (PanelActivity), which closes itself first.
+   refresh-after) nap 1;rm -f "$root/lab/interactive-refresh-request.tmp";printf 'refresh\n' > "$root/lab/interactive-refresh-request.tmp" && chmod 0400 "$root/lab/interactive-refresh-request.tmp" && mv "$root/lab/interactive-refresh-request.tmp" "$root/lab/interactive-refresh-request";app_word=;;
+   suspend-after) nap 0.5;printf 'reason=power-suspend\n' > "$root/lab/interactive-session-finish";app_word=;;
    restart|compile) relaunch_start "$app_word" && app_word=shutdown || app_word=;;
   esac
   if [ "$host_word" = shutdown ] || [ "$app_word" = shutdown ];then
