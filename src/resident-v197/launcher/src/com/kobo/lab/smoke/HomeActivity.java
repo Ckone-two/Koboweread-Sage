@@ -306,7 +306,7 @@ public final class HomeActivity extends Activity {
  // One numbered command (the four share one 1.5 px frame, 1 px between).
  private void command(LinearLayout row,int i,String text,final View.OnClickListener click){
   if(i>0)row.addView(hair(true,1));
-  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(px(12),px(10),px(8),px(10));c.setMinimumHeight(px(76));c.setBackgroundColor(Color.WHITE);
+  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(px(12),px(10),px(8),px(10));c.setBackgroundColor(Color.WHITE);
   final TextView n=label(String.format(java.util.Locale.ROOT,"%02d",i+1),12*1.0f,MONO,MID);c.addView(n);
   final TextView l=label(text,17,SERIF,INK);l.setPadding(0,px(8),0,0);c.addView(l);cmdLabels[i]=l;
   c.setClickable(true);c.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
@@ -428,14 +428,14 @@ public final class HomeActivity extends Activity {
    if(now-shutdownArmed>5000){shutdownArmed=now;cmdLabels[3].setText("再点确认");status.setText("5 秒内再点一次，关闭 Android。");return;}
    request("shutdown","正在关闭 Android…");
   }});
-  root.addView(cmds);
+  root.addView(cmds,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px(76)+2*f));
   status=label("",12,MONO,MID);status.setPadding(0,px(6),0,px(8));status.setMinHeight(px(14));root.addView(status);
   // § 1 network.
   LinearLayout net=section(root,"1","网络");
   LinearLayout seg=new LinearLayout(this);seg.setOrientation(LinearLayout.HORIZONTAL);seg.setPadding(f,f,f,f);seg.setBackground(box(Color.WHITE,1.5f));
   wifiOn=segment(seg,"Wi-Fi 开启",new View.OnClickListener(){public void onClick(View v){if("off".equals(readLine(WIFI_STATE)))wifiToggle();}});
   wifiOff=segment(seg,"关闭 · 省电",new View.OnClickListener(){public void onClick(View v){if(!"off".equals(readLine(WIFI_STATE)))wifiToggle();}});
-  net.addView(seg);
+  net.addView(seg,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px(44)+2*f));
   TextView hint=label("关闭后仍可阅读已下载的书，也更省电。",13,android.graphics.Typeface.DEFAULT,MID);hint.setPadding(0,px(8),0,0);net.addView(hint);
   // § 2, § 3 front light and warmth.
   panelLight(root);
@@ -447,7 +447,7 @@ public final class HomeActivity extends Activity {
   statusCell(grid,"空闲休眠",tuning!=null&&tuning.containsKey("idle-suspend-seconds")?(idleSeconds(tuning)/60)+" min":"—");
   String d=tuning==null?null:tuning.get("display");
   statusCell(grid,"显示方式","classic".equals(d)?"标准":"reagl".equals(d)?"REAGL":"reagl-text".equals(d)?"REAGL+":"—");
-  st.addView(grid);
+  st.addView(grid,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px(40)));
   TextView more=label("阅读优化设置  ›",14,android.graphics.Typeface.DEFAULT,INK);more.setPadding(0,px(12),0,px(4));
   more.setClickable(true);more.setOnClickListener(new View.OnClickListener(){public void onClick(View v){tuningLayout();}});st.addView(more);
   // Close bar, then the panel's lower edge; the space below closes too.
