@@ -161,6 +161,17 @@ static int read_state(int fd,uint32_t state[6]){
 }
 #define PARTIAL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/fast-v197/partial-disabled"
 /* Kobo Sage: present = every frame is a whole-screen update (the old scaled behaviour). */
+#ifdef KOBO_TARGET_SAGE
+#include "statusbar.h"
+#define STATUSBAR_DISABLED "/mnt/onboard/.adds/kobo-android-lab/fast-v197/statusbar-disabled"
+#endif
+#ifdef KOBO_TARGET_SAGE
+#define SB_TOP_GUARD (SB_TOP-8)
+#define SB_BOTTOM_GUARD SB_BOTTOM
+#else
+#define SB_TOP_GUARD 0
+#define SB_BOTTOM_GUARD 0
+#endif
 #define SCALED_PARTIAL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/fast-v197/scaled-partial-disabled"
 /* Frame polling: 20 ms (a page turn waited 50 ms on average at 100 ms for the
  * bridge to notice the new frame). Off: back to 100 ms. */
@@ -394,6 +405,13 @@ int main(int argc,char **argv){
  printf("LIVE_DISPLAY_IDLE_POLL ms=%ld\n",idle_poll_ns/1000000);
 #endif
  unsigned char *saved_rle=0;size_t saved_rle_n=0;
+#ifdef KOBO_TARGET_SAGE
+ struct statusbar sb={0};sb.enabled=SCALE==1 && access(STATUSBAR_DISABLED,F_OK)!=0;
+ printf("LIVE_DISPLAY_STATUSBAR enabled=%d\n",sb.enabled);
+ int clock_due=0;
+#else
+ const int clock_due=0;
+#endif
  FBInkDump saved={0},check={0};int rc=10,saved_ok=0;unsigned frames=0,partials=0,full_refreshes=0,manual_refreshes=0;uint32_t last_sequence=0;double updated=0,last_full=0,deadline=now()+seconds;int refresh_pending=0;
  for(int i=0;!independent&&i<2;i++){
   if(interrupted || !same_reader(&readers[i]) || kill(readers[i].pid,SIGSTOP)<0)goto cleanup;
@@ -466,7 +484,11 @@ int main(int argc,char **argv){
   uint32_t before[6],after[6];int st=read_state(state_fd,before);if(st<0)goto cleanup;
   if(st>0){busy_skipped++;continue;}
   int black_due=black_pending && now()>=black_deadline;
-  if(frames && before[5]==last_sequence && !refresh_pending && !black_due)continue;
+#ifdef KOBO_TARGET_SAGE
+  /* The minute changed under a drawn status bar: repaint this same frame. */
+  clock_due=sb.drawn && frames && sb_minute()!=sb.minute;
+#endif
+  if(frames && before[5]==last_sequence && !refresh_pending && !black_due && !clock_due)continue;
   int typing=frames && !refresh_pending && keyboard_visible();
   if(now()-updated<(typing?0.05:0.25))continue;
   double seen=now();
@@ -474,7 +496,7 @@ int main(int argc,char **argv){
   luma_sig(rgba,gray,sig);
   if(read_state(state_fd,after)<0)goto cleanup;
   if(memcmp(before,after,24)){changed_dropped++;continue;}
-  if(same_enabled && last_valid && !refresh_pending && !memcmp(sig,last_sig,sizeof sig)){
+  if(same_enabled && last_valid && !refresh_pending && !clock_due && !memcmp(sig,last_sig,sizeof sig)){
    last_sequence=before[5];same_skipped++;black_pending=0;continue;
   }
   if(black_enabled && frames && !refresh_pending && all_black(gray)){
@@ -482,7 +504,11 @@ int main(int argc,char **argv){
    if(now()<black_deadline){last_sequence=before[5];continue;}
   }
   black_pending=0;
-  lut_gray(gray,lut);uint32_t hash=0;for(int i=0;i<8;i++)hash^=sig[i];
+  lut_gray(gray,lut);
+#ifdef KOBO_TARGET_SAGE
+  sb_compose(&sb,gray,WIDTH);
+#endif
+  uint32_t hash=0;for(int i=0;i<8;i++)hash^=sig[i];
   double converted=now();
   last_sequence=before[5];
   /* Remember this frame's signature (taken from bytes the state check above
@@ -498,6 +524,10 @@ int main(int argc,char **argv){
   double paint_begin=now();
   cfg.is_flashing=needs_full_refresh(frames,partials,now()-last_full,refresh_pending);
   if(typing)cfg.is_flashing=false;
+  /* Only the clock changed: a small partial update that does not count
+   * towards the periodic full refresh. */
+  int clock_only=clock_due && changed && !refresh_pending && ry>=SB_TOP_GUARD && ry+rh<=SB_BOTTOM_GUARD;
+  if(clock_only)cfg.is_flashing=false;
   cfg.wfm_mode=cfg.is_flashing?WFM_GC16:use_reagl?WFM_REAGL:WFM_AUTO;
   int direction=page_wipe && frames?take_page_wipe():0;
   int wiped=0;
@@ -575,7 +605,8 @@ int main(int argc,char **argv){
 #ifdef KOBO_TARGET_SAGE
   stamp_painted();last_activity=now();
 #endif
-  if(cfg.is_flashing){full_refreshes++;partials=0;last_full=now();if(refresh_pending)manual_refreshes++;printf("LIVE_DISPLAY_FULL_REFRESH reason=%s\n",refresh_pending?"human-buttons":frames?"periodic":"initial");}else partials++;
+  if(cfg.is_flashing){full_refreshes++;partials=0;last_full=now();if(refresh_pending)manual_refreshes++;printf("LIVE_DISPLAY_FULL_REFRESH reason=%s\n",refresh_pending?"human-buttons":frames?"periodic":"initial");}else if(!clock_only)partials++;
+  if(clock_only)printf("LIVE_DISPLAY_CLOCK_UPDATE region=%d,%d,%dx%d\n",rx,ry,rw,rh);
   refresh_pending=0;
   {unsigned char *t=previous;previous=gray;gray=t;}
 #if SCALE == 1
