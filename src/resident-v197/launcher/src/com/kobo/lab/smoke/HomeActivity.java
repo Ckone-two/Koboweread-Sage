@@ -402,6 +402,8 @@ public class HomeActivity extends Activity {
   wifiOn.setBackgroundColor(on||busy?INK:Color.WHITE);wifiOn.setTextColor(on||busy?Color.WHITE:INK);
   wifiOff.setBackgroundColor(off?INK:Color.WHITE);wifiOff.setTextColor(off?Color.WHITE:INK);
   netLine.setText("NET  "+(on?"已连接":busy?"连接中":off?"已关闭":"—"));
+  // The request line is done once the switch reached its new state.
+  if(status!=null){String t=status.getText().toString();if((on&&t.startsWith("正在开启 Wi-Fi"))||(off&&t.startsWith("正在关闭 Wi-Fi")))status.setText("");}
  }
  private TextView segment(LinearLayout seg,String text,View.OnClickListener click){
   if(seg.getChildCount()>0)seg.addView(hair(true,1));
