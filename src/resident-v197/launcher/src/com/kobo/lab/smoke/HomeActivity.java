@@ -127,6 +127,7 @@ public final class HomeActivity extends Activity {
   try{int v=Integer.parseInt(m.get(key).trim());return v<0?0:v>max?max:v;}catch(Exception error){return -1;}
  }
  private String lightText(int i,int v){
+  if(panelShown)return ""+v;
   if(i==0)return v==0?"关":v+"";
   return v==0?"冷":v==LIGHT_MAX[1]?"最暖":v+"";
  }
@@ -190,6 +191,7 @@ public final class HomeActivity extends Activity {
  private static final File WIFI_STATE=new File("/data/local/tmp/kobo-resident/wifi");
  private TextView wifiButton;private String wifiShown;private int wifiPolls;
  private void wifiRefresh(){
+  if(panelShown&&wifiOn!=null){panelWifi();return;}
   if(wifiButton==null)return;
   String w=readLine(WIFI_STATE);
   String text=panelShown?("on".equals(w)?"Wi-Fi 开 · 点按关":"off".equals(w)?"Wi-Fi 关 · 点按开":"busy".equals(w)?"Wi-Fi 连接中…":"Wi-Fi"):"on".equals(w)?"Wi-Fi：已开启（点按关闭，更省电）":"off".equals(w)?"Wi-Fi：已关闭（点按开启）":"busy".equals(w)?"Wi-Fi：正在连接…（点按关闭）":"Wi-Fi";
@@ -212,7 +214,7 @@ public final class HomeActivity extends Activity {
   String text="";
   if(b!=null&&b.get("capacity")!=null){
    String s=b.get("status")==null?"":b.get("status");
-   if(panelShown)text="电量 "+b.get("capacity")+"%"+("Charging".equals(s)?" 充电":"");else
+   if(panelShown)text="BAT  "+b.get("capacity")+"%  "+("Charging".equals(s)?"充电":"Full".equals(s)?"已满":"放电");else
    text="电量 "+b.get("capacity")+"%"+("Charging".equals(s)?"，充电中":"Full".equals(s)?"，已充满":"Not charging".equals(s)?"，已接电源":"");
   }
   if(!text.equals(batteryShown)){batteryShown=text;battery.setText(text);battery.setVisibility(text.isEmpty()?View.GONE:View.VISIBLE);}
@@ -288,48 +290,93 @@ public final class HomeActivity extends Activity {
   View v=new View(this);v.setBackgroundColor(Color.BLACK);
   LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,px);p.topMargin=top;parent.addView(v,p);
  }
- // One command: a short label in a hairline box.
- private void cell(LinearLayout row,String label,final View.OnClickListener click){
-  final TextView l=new TextView(this);l.setText(label);l.setTextSize(14);l.setTextColor(Color.BLACK);l.setGravity(Gravity.CENTER);l.setPadding(4,16,4,16);frame(l,false);
-  final View c=l;
+ // ---- Control panel, drawn after the design board (docs: 设计稿 Main,
+ // 2026-12-10): paper white, ink black, hairline rules, numbered commands,
+ // § sections; sizes are the board's (720 wide) scaled to this screen.
+ private float k=1f;
+ private int px(float v){return Math.round(v*k);}
+ private static final android.graphics.Typeface MONO=android.graphics.Typeface.MONOSPACE;
+ private static final int INK=0xFF161616,MID=0xFF5A5A5A;
+ private TextView label(String value,float size,android.graphics.Typeface face,int color){
+  TextView t=new TextView(this);t.setText(value);t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX,size*k);t.setTypeface(face);t.setTextColor(color);t.setIncludeFontPadding(false);return t;
+ }
+ private GradientDrawable box(int fill,float stroke){GradientDrawable f=new GradientDrawable();f.setColor(fill);if(stroke>0)f.setStroke(Math.max(1,px(stroke)),INK);return f;}
+ private View hair(boolean vertical,float w){View v=new View(this);v.setBackgroundColor(INK);v.setLayoutParams(vertical?new LinearLayout.LayoutParams(Math.max(1,px(w)),LinearLayout.LayoutParams.MATCH_PARENT):new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,Math.max(1,px(w))));return v;}
+ private TextView[] cmdLabels=new TextView[4];
+ // One numbered command (the four share one 1.5 px frame, 1 px between).
+ private void command(LinearLayout row,int i,String text,final View.OnClickListener click){
+  if(i>0)row.addView(hair(true,1));
+  final LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(px(12),px(10),px(8),px(10));c.setMinimumHeight(px(76));c.setBackgroundColor(Color.WHITE);
+  final TextView n=label(String.format(java.util.Locale.ROOT,"%02d",i+1),12*1.0f,MONO,MID);c.addView(n);
+  final TextView l=label(text,17,SERIF,INK);l.setPadding(0,px(8),0,0);c.addView(l);cmdLabels[i]=l;
   c.setClickable(true);c.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
-   frame(l,true);l.setTextColor(Color.WHITE);click.onClick(v);
-   handler.postDelayed(new Runnable(){public void run(){frame(l,false);l.setTextColor(Color.BLACK);}},3000);
+   c.setBackgroundColor(INK);n.setTextColor(Color.WHITE);l.setTextColor(Color.WHITE);click.onClick(v);
+   handler.postDelayed(new Runnable(){public void run(){c.setBackgroundColor(Color.WHITE);n.setTextColor(MID);l.setTextColor(INK);}},3000);
   }});
-  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1);p.leftMargin=row.getChildCount()==0?0:-3;row.addView(c,p);
+  row.addView(c,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1));
  }
- private TextView small(LinearLayout row,String label,float weight,View.OnClickListener click){
-  TextView b=new TextView(this);b.setText(label);b.setTextSize(13);b.setTextColor(Color.BLACK);b.setGravity(Gravity.CENTER);b.setPadding(8,12,8,12);frame(b,false);
-  b.setClickable(true);b.setOnClickListener(click);
-  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(weight>0?0:LinearLayout.LayoutParams.WRAP_CONTENT,LinearLayout.LayoutParams.WRAP_CONTENT,weight);p.leftMargin=row.getChildCount()==0?0:-3;row.addView(b,p);return b;
+ // A § section: rule above, 92 px heading column, content on the right.
+ private LinearLayout section(LinearLayout root,String no,String title){
+  root.addView(hair(false,1));
+  LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setPadding(0,px(14),0,px(14));r.setGravity(Gravity.CENTER_VERTICAL);
+  LinearLayout h=new LinearLayout(this);h.setOrientation(LinearLayout.VERTICAL);
+  h.addView(label("§ "+no,12,MONO,MID));TextView t=label(title,17,SERIF,INK);t.setPadding(0,px(4),0,0);h.addView(t);
+  r.addView(h,new LinearLayout.LayoutParams(px(92),LinearLayout.LayoutParams.WRAP_CONTENT));
+  LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);
+  LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1);bp.leftMargin=px(16);r.addView(body,bp);
+  root.addView(r);return body;
  }
- private LinearLayout panelRow(LinearLayout root,int top){
-  LinearLayout r=new LinearLayout(this);r.setOrientation(LinearLayout.HORIZONTAL);r.setGravity(Gravity.CENTER_VERTICAL);
-  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT);p.topMargin=top;root.addView(r,p);return r;
+ // A 44 px square − / + key.
+ private TextView stepKey(LinearLayout row,String text,final int i,final int delta){
+  TextView b=label(text,20,MONO,INK);b.setGravity(Gravity.CENTER);b.setBackground(box(Color.WHITE,1.5f));
+  b.setClickable(true);b.setOnClickListener(new View.OnClickListener(){public void onClick(View v){
+   if(lightWant[i]<0)return;
+   int w=lightWant[i],n;
+   if(i==1||(delta>0?w<10:w<=10))n=w+delta;else n=delta>0?(w/5+1)*5:((w+4)/5-1)*5;
+   if(n<0)n=0;if(n>LIGHT_MAX[i])n=LIGHT_MAX[i];
+   lightWant[i]=n;lightBars[i].setProgress(n);lightValues[i].setText(""+n);lightSend();
+  }});
+  LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(px(44),px(44));row.addView(b,p);return b;
  }
- // Light and warmth, one line each: name, −, bar, ＋, value.
+ // The design's meter: a framed 14 px track filled to the value, a scale
+ // underneath. A SeekBar underneath for the touch handling.
+ private final class Meter extends SeekBar{
+  final String[] scale;final android.graphics.Paint ink=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+  Meter(String[] scale){super(HomeActivity.this);this.scale=scale;setThumb(null);setBackground(null);setPadding(0,0,0,0);setThumbOffset(0);setSplitTrack(false);setProgressDrawable(new android.graphics.drawable.ColorDrawable(0));}
+  @Override protected synchronized void onDraw(android.graphics.Canvas c){
+   float w=getWidth(),top=px(14),h=px(14),line=Math.max(1,px(1.5f));
+   ink.setStyle(android.graphics.Paint.Style.FILL);ink.setColor(INK);
+   c.drawRect(0,top,w*getProgress()/Math.max(1,getMax()),top+h,ink);
+   ink.setStyle(android.graphics.Paint.Style.STROKE);ink.setStrokeWidth(line);
+   c.drawRect(line/2,top+line/2,w-line/2,top+h-line/2,ink);
+   ink.setStyle(android.graphics.Paint.Style.FILL);ink.setColor(MID);ink.setTypeface(MONO);ink.setTextSize(10*k);
+   for(int i=0;i<scale.length;i++){
+    float tw=ink.measureText(scale[i]),x=scale.length==1?0:(w-tw)*i/(scale.length-1);
+    c.drawText(scale[i],x,top+h+px(14),ink);
+   }
+  }
+ }
  private void panelLight(LinearLayout root){
   java.util.Arrays.fill(lightBars,null);java.util.Arrays.fill(lightValues,null);
   Map<String,String> cur=readTuning(FRONTLIGHT);if(cur==null)return;
   lightWant[0]=lightRead(cur,"white",LIGHT_MAX[0]);lightWant[1]=lightRead(cur,"warmth",LIGHT_MAX[1]);
   if(lightWant[0]<0||lightWant[1]<0)return;
   lightSent=lightWant[0]+"-"+lightWant[1];
-  for(int i=0;i<2;i++){final int k=i;
-   LinearLayout row=panelRow(root,i==0?14:4);
-   TextView name=new TextView(this);name.setText(i==0?"亮度":"色温");name.setTextSize(13);name.setTextColor(Color.BLACK);row.addView(name,new LinearLayout.LayoutParams(90,LinearLayout.LayoutParams.WRAP_CONTENT));
-   lightStep(row,"−",i,-1);
-   SeekBar bar=new SeekBar(this);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);bar.setPadding(32,18,32,18);
-   android.content.res.ColorStateList black=android.content.res.ColorStateList.valueOf(Color.BLACK);
-   bar.setProgressTintList(black);bar.setThumbTintList(black);bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.GRAY));
+  String[][] scales={{"0","25","50","75","100"},{"冷 0","5","暖 10"}};
+  for(int i=0;i<2;i++){final int k2=i;
+   LinearLayout body=section(root,i==0?"2":"3",i==0?"前光":"色温");
+   LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);body.addView(row);
+   stepKey(row,"−",i,-1);
+   Meter bar=new Meter(scales[i]);bar.setMax(LIGHT_MAX[i]);bar.setProgress(lightWant[i]);
    bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-    public void onProgressChanged(SeekBar b,int v,boolean user){if(user){lightWant[k]=v;lightValues[k].setText(lightText(k,v));}}
+    public void onProgressChanged(SeekBar b,int v,boolean user){if(user){lightWant[k2]=v;lightValues[k2].setText(""+v);}}
     public void onStartTrackingTouch(SeekBar b){}
-    public void onStopTrackingTouch(SeekBar b){lightWant[k]=b.getProgress();lightValues[k].setText(lightText(k,lightWant[k]));lightSend();}
+    public void onStopTrackingTouch(SeekBar b){lightWant[k2]=b.getProgress();lightValues[k2].setText(""+lightWant[k2]);lightSend();}
    });
-   lightBars[i]=bar;row.addView(bar,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
-   lightStep(row,"＋",i,1);
-   lightValues[i]=new TextView(this);lightValues[i].setTextSize(13);lightValues[i].setTypeface(android.graphics.Typeface.MONOSPACE);lightValues[i].setTextColor(Color.BLACK);lightValues[i].setGravity(Gravity.END);lightValues[i].setText(lightText(i,lightWant[i]));
-   row.addView(lightValues[i],new LinearLayout.LayoutParams(90,LinearLayout.LayoutParams.WRAP_CONTENT));
+   lightBars[i]=bar;LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(0,px(44),1);mp.leftMargin=px(12);mp.rightMargin=px(12);row.addView(bar,mp);
+   stepKey(row,"+",i,1);
+   lightValues[i]=label(""+lightWant[i],22,MONO,INK);lightValues[i].setGravity(Gravity.END);
+   row.addView(lightValues[i],new LinearLayout.LayoutParams(px(56),LinearLayout.LayoutParams.WRAP_CONTENT));
   }
  }
  private static String memAvailable(){
@@ -338,35 +385,77 @@ public final class HomeActivity extends Activity {
   }catch(Exception error){}
   return "—";
  }
- // Compact panel (2026-12-10, second pass): about the top third of the
- // screen; the white space below closes it, as it will over the book once
- // the panel is an overlay.
+ private TextView wifiOn,wifiOff,netLine,memValue;
+ private void panelWifi(){
+  String w=readLine(WIFI_STATE);boolean on="on".equals(w),busy="busy".equals(w),off="off".equals(w);
+  wifiOn.setText(busy?"正在连接…":"Wi-Fi 开启");
+  wifiOn.setBackgroundColor(on||busy?INK:Color.WHITE);wifiOn.setTextColor(on||busy?Color.WHITE:INK);
+  wifiOff.setBackgroundColor(off?INK:Color.WHITE);wifiOff.setTextColor(off?Color.WHITE:INK);
+  netLine.setText("NET  "+(on?"已连接":busy?"连接中":off?"已关闭":"—"));
+ }
+ private TextView segment(LinearLayout seg,String text,View.OnClickListener click){
+  if(seg.getChildCount()>0)seg.addView(hair(true,1));
+  TextView b=label(text,16,android.graphics.Typeface.DEFAULT,INK);b.setGravity(Gravity.CENTER);b.setMinHeight(px(44));b.setBackgroundColor(Color.WHITE);
+  b.setClickable(true);b.setOnClickListener(click);seg.addView(b,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.MATCH_PARENT,1));return b;
+ }
+ private TextView statusCell(LinearLayout grid,String name,String value){
+  LinearLayout c=new LinearLayout(this);c.setOrientation(LinearLayout.VERTICAL);c.setPadding(px(10),0,px(10),0);
+  c.addView(label(name,12,MONO,MID));TextView v=label(value,16,MONO,INK);v.setPadding(0,px(4),0,0);c.addView(v);
+  grid.addView(c,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));grid.addView(hair(true,1));return v;
+ }
  private void panelLayout(){
-  tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;
+  tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
+  k=getResources().getDisplayMetrics().widthPixels/720f;
   LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(Color.WHITE);
-  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(36,20,36,18);screen.addView(root);
-  LinearLayout head=panelRow(root,0);head.setGravity(Gravity.BOTTOM);
-  clock=new TextView(this);clock.setTextSize(22);clock.setTypeface(android.graphics.Typeface.create(android.graphics.Typeface.MONOSPACE,android.graphics.Typeface.BOLD));clock.setTextColor(Color.BLACK);head.addView(clock);
-  panelInfo=new TextView(this);panelInfo.setTextSize(12);panelInfo.setTextColor(0xFF333333);panelInfo.setPadding(20,0,0,4);head.addView(panelInfo,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
-  battery=new TextView(this);battery.setTextSize(12);battery.setTypeface(android.graphics.Typeface.MONOSPACE);battery.setTextColor(Color.BLACK);battery.setPadding(0,0,0,4);batteryShown=null;head.addView(battery);
-  rule(root,3,10);
-  LinearLayout cmds=panelRow(root,14);
-  cell(cmds,"全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
-  cell(cmds,"立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
-  cell(cmds,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
-  panelLight(root);
-  LinearLayout more=panelRow(root,14);
-  wifiButton=small(more,"Wi-Fi",1.4f,new View.OnClickListener(){public void onClick(View v){wifiToggle();}});wifiShown=null;
-  small(more,"阅读优化",1,new View.OnClickListener(){public void onClick(View v){tuningLayout();}});
-  shutdownCell=small(more,"关闭 Android",1,new View.OnClickListener(){public void onClick(View v){
+  LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(32),px(22),px(32),0);screen.addView(root);
+  // Head: clock and date; battery and network, right aligned.
+  LinearLayout head=new LinearLayout(this);head.setOrientation(LinearLayout.HORIZONTAL);head.setGravity(Gravity.BOTTOM);head.setPadding(0,0,0,px(14));
+  LinearLayout left=new LinearLayout(this);left.setOrientation(LinearLayout.VERTICAL);
+  clock=label("",40,MONO,INK);left.addView(clock);
+  panelInfo=label("",15,SERIF,INK);panelInfo.setPadding(0,px(6),0,0);left.addView(panelInfo);
+  head.addView(left,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));
+  LinearLayout right=new LinearLayout(this);right.setOrientation(LinearLayout.VERTICAL);right.setGravity(Gravity.END);
+  battery=label("",14,MONO,INK);battery.setGravity(Gravity.END);batteryShown=null;right.addView(battery);
+  netLine=label("",14,MONO,INK);netLine.setGravity(Gravity.END);netLine.setPadding(0,px(6),0,0);right.addView(netLine);
+  head.addView(right);root.addView(head);
+  // Commands.
+  LinearLayout cmds=new LinearLayout(this);cmds.setOrientation(LinearLayout.HORIZONTAL);int f=Math.max(1,px(1.5f));cmds.setPadding(f,f,f,f);cmds.setBackground(box(Color.WHITE,1.5f));
+  command(cmds,0,"返回 KOReader",new View.OnClickListener(){public void onClick(View v){request("background","正在返回 KOReader…");}});
+  command(cmds,1,"全屏刷新",new View.OnClickListener(){public void onClick(View v){request(VERIFIED.isFile()?"panel-refresh":"resume-weread","正在返回书页并全刷…");}});
+  command(cmds,2,"立即休眠",new View.OnClickListener(){public void onClick(View v){request("panel-suspend","正在休眠…");}});
+  command(cmds,3,"关闭 Android",new View.OnClickListener(){public void onClick(View v){
    long now=android.os.SystemClock.uptimeMillis();
-   if(now-shutdownArmed>5000){shutdownArmed=now;shutdownCell.setText("再点一次确认");return;}
+   if(now-shutdownArmed>5000){shutdownArmed=now;cmdLabels[3].setText("再点确认");status.setText("5 秒内再点一次，关闭 Android。");return;}
    request("shutdown","正在关闭 Android…");
   }});
-  status=text(root,"",11,6);status.setTextColor(0xFF333333);
-  rule(root,4,4);
-  TextView rest=new TextView(this);rest.setText("上滑或点按空白处收起");rest.setTextSize(11);rest.setTextColor(0xFF777777);rest.setGravity(Gravity.CENTER_HORIZONTAL);rest.setPadding(0,20,0,0);
-  rest.setClickable(true);rest.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});
+  root.addView(cmds);
+  status=label("",12,MONO,MID);status.setPadding(0,px(6),0,px(8));status.setMinHeight(px(14));root.addView(status);
+  // § 1 network.
+  LinearLayout net=section(root,"1","网络");
+  LinearLayout seg=new LinearLayout(this);seg.setOrientation(LinearLayout.HORIZONTAL);seg.setPadding(f,f,f,f);seg.setBackground(box(Color.WHITE,1.5f));
+  wifiOn=segment(seg,"Wi-Fi 开启",new View.OnClickListener(){public void onClick(View v){if("off".equals(readLine(WIFI_STATE)))wifiToggle();}});
+  wifiOff=segment(seg,"关闭 · 省电",new View.OnClickListener(){public void onClick(View v){if(!"off".equals(readLine(WIFI_STATE)))wifiToggle();}});
+  net.addView(seg);
+  TextView hint=label("关闭后仍可阅读已下载的书，也更省电。",13,android.graphics.Typeface.DEFAULT,MID);hint.setPadding(0,px(8),0,0);net.addView(hint);
+  // § 2, § 3 front light and warmth.
+  panelLight(root);
+  // § 4 state, with the way to 阅读优化.
+  LinearLayout st=section(root,"4","状态");
+  LinearLayout grid=new LinearLayout(this);grid.setOrientation(LinearLayout.HORIZONTAL);grid.addView(hair(true,1));
+  memValue=statusCell(grid,"可用内存","—");
+  Map<String,String> tuning=readTuning(TUNING);
+  statusCell(grid,"空闲休眠",tuning!=null&&tuning.containsKey("idle-suspend-seconds")?(idleSeconds(tuning)/60)+" min":"—");
+  String d=tuning==null?null:tuning.get("display");
+  statusCell(grid,"显示方式","classic".equals(d)?"标准":"reagl".equals(d)?"REAGL":"reagl-text".equals(d)?"REAGL+":"—");
+  st.addView(grid);
+  TextView more=label("阅读优化设置  ›",14,android.graphics.Typeface.DEFAULT,INK);more.setPadding(0,px(12),0,px(4));
+  more.setClickable(true);more.setOnClickListener(new View.OnClickListener(){public void onClick(View v){tuningLayout();}});st.addView(more);
+  // Close bar, then the panel's lower edge; the space below closes too.
+  root.addView(hair(false,1));
+  TextView bar=label("——  上滑或点按收起  ——",12,MONO,MID);bar.setGravity(Gravity.CENTER);bar.setLetterSpacing(0.2f);bar.setMinHeight(px(44));bar.setPadding(0,px(14),0,px(14));
+  bar.setClickable(true);bar.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});root.addView(bar);
+  screen.addView(hair(false,2));
+  View rest=new View(this);rest.setClickable(true);rest.setOnClickListener(new View.OnClickListener(){public void onClick(View v){panelClose();}});
   screen.addView(rest,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,0,1));
   setContentView(screen);
   panelStatus();
@@ -375,9 +464,14 @@ public final class HomeActivity extends Activity {
   if(!panelShown)return;
   java.util.Calendar c=java.util.Calendar.getInstance();
   clock.setText(String.format(java.util.Locale.ROOT,"%02d:%02d",c.get(java.util.Calendar.HOUR_OF_DAY),c.get(java.util.Calendar.MINUTE)));
+  String[] cn={"〇","一","二","三","四","五","六","七","八","九","十"};
+  int m=c.get(java.util.Calendar.MONTH)+1,day=c.get(java.util.Calendar.DAY_OF_MONTH);
+  String ms=m<=10?cn[m]:"十"+cn[m-10];
+  String ds=day<=10?cn[day]:day<20?"十"+cn[day-10]:cn[day/10]+"十"+(day%10==0?"":cn[day%10]);
   String[] week={"日","一","二","三","四","五","六"};
-  panelInfo.setText((c.get(java.util.Calendar.MONTH)+1)+"月"+c.get(java.util.Calendar.DAY_OF_MONTH)+"日 周"+week[c.get(java.util.Calendar.DAY_OF_WEEK)-1]+" · 内存 "+memAvailable());
-  batteryRefresh();wifiRefresh();lightRefresh();
+  panelInfo.setText(ms+"月"+ds+"日 · 星期"+week[c.get(java.util.Calendar.DAY_OF_WEEK)-1]);
+  memValue.setText(memAvailable());
+  batteryRefresh();panelWifi();lightRefresh();
  }
  private float swipeX,swipeY;private boolean swipeTrack;
  @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
@@ -387,7 +481,7 @@ public final class HomeActivity extends Activity {
     case android.view.MotionEvent.ACTION_POINTER_DOWN:swipeTrack=false;break;
     case android.view.MotionEvent.ACTION_UP:
      float up=swipeY-e.getY(),side=Math.abs(e.getX()-swipeX);
-     if(swipeTrack&&up>=150&&up>=2*side){swipeTrack=false;
+     if(swipeTrack&&up>=75*k&&up>=2*side){swipeTrack=false;
       e.setAction(android.view.MotionEvent.ACTION_CANCEL);super.dispatchTouchEvent(e);
       System.out.println("APK_RESIDENT_PANEL_SWIPE_UP");panelClose();return true;}
      break;
