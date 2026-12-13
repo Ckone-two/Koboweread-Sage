@@ -511,7 +511,13 @@ local function syncFrontlight()
     pcall(function()
         local NetworkMgr = require("ui/network/manager")
         NetworkMgr:queryNetworkState()
-        logger.info("WeReadLab197 wifi synced", NetworkMgr:getWifiState() and "on" or "off")
+        -- auto_restore_wifi follows wifi_was_on, which only KOReader's own
+        -- menu clears: without this a Wi-Fi switched off in Android came back
+        -- on at the next wake (2026-12-13), and page-turn standby needs it off.
+        local on = NetworkMgr:getWifiState() and true or false
+        NetworkMgr.wifi_was_on = on
+        if on then G_reader_settings:makeTrue("wifi_was_on") else G_reader_settings:makeFalse("wifi_was_on") end
+        logger.info("WeReadLab197 wifi synced", on and "on" or "off")
     end)
 end
 function WeReadLab:releaseAwake()
