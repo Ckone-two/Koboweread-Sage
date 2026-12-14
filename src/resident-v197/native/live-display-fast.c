@@ -31,6 +31,7 @@
 #include <arm_neon.h>
 #endif
 #include <time.h>
+#include <sched.h>
 
 #include "../libra2-prototype/device-profile.h"
 #if defined(KOBO_TARGET_SAGE) && !defined(KOBO_PROFILE_HAS_SAGE)
@@ -55,7 +56,30 @@ static void poke(int signal_number){(void)signal_number;poked=1;}
 #define DISPLAY_POKE "/tmp/kobo-android-runtime/lab/display-poke"
 #define IDLEPOLL_DISABLED "/mnt/onboard/.adds/kobo-android-lab/resident-v197/idlepoll-disabled"
 #endif
-static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return t.tv_sec+t.tv_nsec/1e9;}
+/* Checked clock reads (2026-12-14): on the Sage (kernel 4.9, arch timer) a
+ * read right after a standby once gave CLOCK_MONOTONIC 376273927 s instead
+ * of 84269 s, which ended this loop (deadline passed) and the session (118);
+ * in the stripe sessions the clock went back and forth by 27.5 s. Awake, 70
+ * million reads were all right. A read earlier than the last one, or later
+ * by more than the limit (this loop sleeps under 1 s; CLOCK_MONOTONIC stands
+ * still in standby, CLOCK_BOOTTIME runs on, alarm at most 900 s), is read
+ * again; still wrong, the last value stands, unless 20 reads in a row agree
+ * on the new time (a real step), which is then taken. */
+static unsigned clock_bad;
+static double clock_checked(clockid_t id,double *last,unsigned *row,double limit){
+ double x=0;
+ for(int i=0;i<5;i++){
+  struct timespec t;clock_gettime(id,&t);x=t.tv_sec+t.tv_nsec/1e9;
+  if(*last==0 || (x>=*last-0.001 && x<=*last+limit)){*row=0;if(x>*last)*last=x;return *last;}
+  sched_yield();
+ }
+ clock_bad++;
+ if(clock_bad<=30)printf("LIVE_DISPLAY_CLOCK_BAD clock=%d value=%.3f last=%.3f row=%u\n",(int)id,x,*last,*row);
+ if(++*row>=20){printf("LIVE_DISPLAY_CLOCK_STEP clock=%d from=%.3f to=%.3f\n",(int)id,*last,x);*row=0;*last=x;}
+ return *last;
+}
+static double mono_last;static unsigned mono_row;
+static double now(void){return clock_checked(CLOCK_MONOTONIC,&mono_last,&mono_row,600);}
 #ifdef KOBO_TARGET_SAGE
 /* Standby between page turns (2026-12-07): CLOCK_BOOTTIME runs on through a
  * standby, CLOCK_MONOTONIC stands still, so their gap grows by the time slept.
@@ -64,7 +88,8 @@ static double now(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);retu
  * after a standby this process opens FBInk again (new sunxi ION buffer and
  * disp layer) and repaints the whole frame. It also stamps the end of each
  * paint (refresh complete) for the forwarder, which waits for a quiet panel. */
-static double sleep_gap(void){struct timespec b,m;clock_gettime(CLOCK_BOOTTIME,&b);clock_gettime(CLOCK_MONOTONIC,&m);return (b.tv_sec-m.tv_sec)+(b.tv_nsec-m.tv_nsec)/1e9;}
+static double boot_last;static unsigned boot_row;
+static double sleep_gap(void){double b=clock_checked(CLOCK_BOOTTIME,&boot_last,&boot_row,3600);return b-now();}
 #define PAINTED_STAMP "/tmp/kobo-android-runtime/lab/display-painted"
 static void stamp_painted(void){
  FILE *f=fopen(PAINTED_STAMP ".new","w");if(!f)return;
@@ -329,6 +354,11 @@ int main(int argc,char **argv){
  char *end;long seconds=strtol(argv[1],&end,10);if(*end || seconds<5 || seconds>43260)EARLY_EXIT(2); /* resident launcher: 12 h foreground */
  if(close_inherited_fds()<0)EARLY_EXIT(3);
  setvbuf(stdout,NULL,_IOLBF,0);
+#ifdef KOBO_TARGET_SAGE
+ /* On CPU 0, the boot core, never taken off line (eco): in case cores put
+  * back after a standby read the clock differently (2026-12-14). */
+ {cpu_set_t c;CPU_ZERO(&c);CPU_SET(0,&c);printf("LIVE_DISPLAY_CPU0 pinned=%d\n",sched_setaffinity(0,sizeof c,&c)==0);}
+#endif
  int frame=open_regular("/tmp/kobo-android-runtime/dev/graphics/fb0",PIXELS*8);
  int state_fd=open_regular("/tmp/kobo-android-runtime/lab/virtual-fb.state",24);
  if(frame<0 || state_fd<0)EARLY_EXIT(4);
