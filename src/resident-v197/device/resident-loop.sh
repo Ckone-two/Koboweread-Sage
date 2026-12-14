@@ -110,6 +110,7 @@ scan_log(){
  if grep -Fq "FATAL EXCEPTION IN SYSTEM PROCESS" "$rdir/log-chunk";then echo RESIDENT_SYSTEM_FATAL;return 117;fi
  if grep -q 'FATAL EXCEPTION' "$rdir/log-chunk";then echo RESIDENT_APP_FATAL_CONTINUING;fi
  if [ "$eco_on" = 1 ] && grep -q 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/' "$rdir/log-chunk";then eco_full 60;fi
+ if [ "$net_trace" = 1 ];then read -r nu nrest < /proc/uptime;grep -o 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/[A-Za-z0-9_.$]*' "$rdir/log-chunk" | sed "s/.*cmp=com.tencent.weread.eink\//NET_TRACE up=$nu activity=/" || :;fi
  if grep -q 'Displayed com.tencent.weread.eink/' "$rdir/log-chunk";then rm -f "$root/lab/weread-startup-service-grace" "$root/dev/socket/dnsproxyd.hold" "$marker_dir/weread-starting";trim_launcher;fi
  return 0
 }
@@ -198,6 +199,27 @@ case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ -w "$light_wh
 # change goes to the event log. Off also lets the touch forwarder put the system
 # in standby between pages (the 8821cs does not survive standby while up).
 wifi_seen=
+# Network trace (2026-12-14, development only, fast-v197/net-trace): Wi-Fi
+# bytes every check (2 s in front) while they move, and every WeRead activity
+# start, with /proc/uptime seconds like the DNS proxy's lines. No fork.
+net_trace=0;[ ! -e "$base/fast-v197/net-trace" ] || net_trace=1
+net_rx=;net_tx=;net_quiet=0
+net_trace_tick(){
+ [ "$net_trace" = 1 ] || return 0
+ nr=;nt=
+ if [ -e /sys/class/net/wlan0 ];then
+  # "wlan0: rx_bytes 7 more rx fields tx_bytes ..." (the colon may touch the number)
+  while read -r nl;do case "$nl" in wlan0:*) set -- ${nl#wlan0:};nr=$1;nt=$9;break;;esac;done < /proc/net/dev
+ fi
+ if [ -z "$nr" ];then net_rx=;net_tx=;return 0;fi
+ if [ -n "$net_rx" ];then
+  dr=$((nr-net_rx));dt=$((nt-net_tx))
+  read -r nu nrest < /proc/uptime
+  if [ "$dr" -gt 0 ] || [ "$dt" -gt 0 ];then echo "NET_TRACE up=$nu rx=$dr tx=$dt";net_quiet=0
+  else net_quiet=$((net_quiet+1));[ $((net_quiet%15)) != 0 ] || echo "NET_TRACE up=$nu quiet=$net_quiet";fi
+ fi
+ net_rx=$nr;net_tx=$nt
+}
 wifi_state(){
  w=off
  if [ -e /sys/class/net/wlan0 ];then
@@ -609,7 +631,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
-   light_state;battery_state;wifi_state
+   light_state;battery_state;wifi_state;net_trace_tick
    if low_battery;then
     if [ "$lb_level" -le 3 ];then
      echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen"

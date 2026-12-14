@@ -106,6 +106,18 @@ static int fallback_lookup(const char *name,const char *service,const struct add
  return EAI_AGAIN;
 }
 static void stop(int sig){(void)sig;stopped=1;}
+/* Network trace (2026-12-14, development only): with fast-v197/net-trace each
+ * lookup line also carries the boot-clock second (as /proc/uptime, which the
+ * resident loop's NET_TRACE lines use) and the name asked for, to learn which
+ * names downloading a book or the book store need. Off: no names logged. */
+static int trace_names;
+static char trace_buf[300];
+static const char *trace(const char *name){
+ if(!trace_names)return "";
+ struct timespec t;clock_gettime(CLOCK_BOOTTIME,&t);
+ snprintf(trace_buf,sizeof trace_buf," up=%ld.%01ld name=%s",(long)t.tv_sec,t.tv_nsec/100000000L,name?name:"-");
+ return trace_buf;
+}
 static int all(int fd,const void *p,size_t n){while(n){ssize_t k=send(fd,p,n,MSG_NOSIGNAL);if(k<=0)return -1;p=(const char*)p+k;n-=k;}return 0;}
 static int be(int fd,uint32_t n){n=htonl(n);return all(fd,&n,4);}
 static int blob(int fd,const void *p,size_t n){return be(fd,n)|| (n?all(fd,p,n):0);}
@@ -132,7 +144,7 @@ static void query(int fd){
   if(f&0x100)h.ai_flags|=AI_ALL;if(f&0x400)h.ai_flags|=AI_ADDRCONFIG;if(f&0x800)h.ai_flags|=AI_V4MAPPED;
  }
  const char *name=strcmp(args[1],"^")?args[1]:NULL,*service=strcmp(args[2],"^")?args[2]:NULL,*via=NULL;int rc,own=0;
- if(resident&&blocked(name)){failed(fd,8);printf("HOST_DNS_LOOKUP_BLOCKED uid=%u\n",peer.uid);return;}
+ if(resident&&blocked(name)){failed(fd,8);printf("HOST_DNS_LOOKUP_BLOCKED uid=%u%s\n",peer.uid,trace(name));return;}
  if(resident&&lookup_mode==MODE_FALLBACK_FIRST){
   rc=fallback_lookup(name,service,hp,&result,&via);
   if(!rc){own=1;lookup_status=STATUS_FALLBACK_SERVED;}
@@ -142,13 +154,13 @@ static void query(int fd){
   lookup_status=rc==EAI_AGAIN?STATUS_PRIMARY_AGAIN:STATUS_PRIMARY_OK;
   if(rc==EAI_AGAIN&&resident&&lookup_mode==MODE_PROBE){int retry=fallback_lookup(name,service,hp,&result,&via);if(retry!=EAI_AGAIN){rc=retry;own=!retry;}}
  }
- if(rc){failed(fd,rc==EAI_AGAIN?2:rc==EAI_NONAME?8:4);printf("HOST_DNS_LOOKUP_FAILED uid=%u resolver_error=%d%s%s\n",peer.uid,rc,via?" via=":"",via?via:"");return;}
+ if(rc){failed(fd,rc==EAI_AGAIN?2:rc==EAI_NONAME?8:4);printf("HOST_DNS_LOOKUP_FAILED uid=%u resolver_error=%d%s%s%s\n",peer.uid,rc,via?" via=":"",via?via:"",trace(name));return;}
  int total=0;for(struct addrinfo *a=result;a;a=a->ai_next){if(++total>64||(a->ai_family!=AF_INET&&a->ai_family!=AF_INET6)){if(!own)freeaddrinfo(result);failed(fd,4);return;}}
  if(all(fd,"222\0",4)){if(!own)freeaddrinfo(result);return;}
  for(struct addrinfo *a=result;a;a=a->ai_next){
   if(be(fd,1)||be(fd,hp?f:0)||be(fd,a->ai_family)||be(fd,a->ai_socktype)||be(fd,a->ai_protocol)||blob(fd,a->ai_addr,a->ai_addrlen)||blob(fd,a->ai_canonname,a->ai_canonname?strlen(a->ai_canonname)+1:0))break;
  }
- be(fd,0);if(!own)freeaddrinfo(result);printf("HOST_DNS_LOOKUP_OK uid=%u answers=%d netId=%d%s%s\n",peer.uid,total,net,via?" via=fallback:":"",via?via:"");
+ be(fd,0);if(!own)freeaddrinfo(result);printf("HOST_DNS_LOOKUP_OK uid=%u answers=%d netId=%d%s%s%s\n",peer.uid,total,net,via?" via=fallback:":"",via?via:"",trace(name));
 }
 int main(int argc,char **argv){
  int max_seconds=360;
@@ -158,6 +170,7 @@ int main(int argc,char **argv){
  else if(argc==2&&!strcmp(argv[1],"--host-default-resident")){host_default=1;resident=1;max_seconds=2592000;}
  else if(argc!=1)return 2;
  if(geteuid()!=0||close_inherited_fds()<0)return 2;setvbuf(stdout,NULL,_IONBF,0);
+ trace_names=access("/mnt/onboard/.adds/kobo-android-lab/fast-v197/net-trace",F_OK)==0;
  struct stat s;if(lstat("/tmp/kobo-android-runtime/dev/socket",&s)||!S_ISDIR(s.st_mode)||s.st_uid!=0||(s.st_mode&0022))return 3;
  if(lstat(path,&s)==0||errno!=ENOENT)return 4;
  int server=socket(AF_UNIX,SOCK_STREAM|SOCK_CLOEXEC,0);if(server<0)return 5;
