@@ -212,7 +212,7 @@ net_trace=0;[ ! -e "$base/fast-v197/net-trace" ] || net_trace=1
 # no 2 s check receiving 48 KiB or more (WeRead's background requests and the
 # home network's broadcasts stay far below; a book downloads at 0.1-5 MB per
 # check). Not within 120 s of a wifi-on. While Wi-Fi is off, three failed
-# WeRead server lookups within 2 s (a tap that needs the network) bring up
+# WeRead server lookups within 8 s (a tap that needs the network) bring up
 # the network prompt over WeRead (the launcher's panel window, net-prompt
 # marker); at most once a minute, and not for 10 minutes after 保持离线
 # (netprompt-offline). Wi-Fi up in front also keeps the CPU at full speed.
@@ -270,11 +270,12 @@ net_prompt_check(){
  net_log_off=$sz
  nf=0
  while read -r fu frest;do fu=${fu%.*};case "$fu" in ''|*[!0-9]*) continue;;esac
-  # The third failure within 2 s: WeRead retrying for something tapped (a
-  # download from the store gave 4 within 1 s, a book not downloaded yet 3
-  # within 1 s); not within 30 s of WeRead coming up, whose own sync gave
-  # 3 within 1.3 s at a cold start offline (2026-12-14), nor in background.
-  [ "$fu" -lt "$net_grace_until" ] || [ $((fu-fail_2)) -gt 2 ] || nf=2
+  # The third failure within 8 s: WeRead retrying for something tapped (a
+  # store download gave 4 within 1 s, another 2 then one every 3-4 s, a book
+  # not downloaded yet 3 within 1 s; reading offline, background sync fails
+  # about once a minute). Not within 30 s of WeRead coming up, whose own
+  # sync gave 3 within 1.3 s at a cold start offline (2026-12-14).
+  [ "$fu" -lt "$net_grace_until" ] || [ $((fu-fail_2)) -gt 8 ] || nf=2
   fail_2=$fail_1;fail_1=$fu
  done < "$rdir/net-failed.work"
  rm -f "$rdir/net-failed.work"
