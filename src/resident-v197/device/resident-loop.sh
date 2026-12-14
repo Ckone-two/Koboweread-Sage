@@ -35,6 +35,8 @@ resident_state(){
  printf 'state=%s\nsince_uptime=%s\nboot_id=%s\nowner=%s\n' "$mode" "$since" "$(cat /proc/sys/kernel/random/boot_id)" "$$" > "$public_state.new"
  mv "$public_state.new" "$public_state"
  echo "RESIDENT_STATE state=$mode uptime=$since"
+ # WeRead syncs when it comes up: no network prompt for its failures.
+ net_grace_until=$((${since%.*}+30))
  # Also called after resident_main, where set -e applies (run-native-weread-resident.sh):
  # the event log must never end the session.
  plog_tick force || :
@@ -110,6 +112,7 @@ scan_log(){
  if grep -Fq "FATAL EXCEPTION IN SYSTEM PROCESS" "$rdir/log-chunk";then echo RESIDENT_SYSTEM_FATAL;return 117;fi
  if grep -q 'FATAL EXCEPTION' "$rdir/log-chunk";then echo RESIDENT_APP_FATAL_CONTINUING;fi
  if [ "$eco_on" = 1 ] && grep -q 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/' "$rdir/log-chunk";then eco_full 60;fi
+ if grep -q 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/com[.]tencent[.]weread[.]LauncherActivity' "$rdir/log-chunk";then uptime_s;net_grace_until=$((up+30));fi
  if [ "$net_trace" = 1 ];then read -r nu nrest < /proc/uptime;grep -o 'START u0 .*cmp=com[.]tencent[.]weread[.]eink/[A-Za-z0-9_.$]*' "$rdir/log-chunk" | sed "s/.*cmp=com.tencent.weread.eink\//NET_TRACE up=$nu activity=/" || :;fi
  if grep -q 'Displayed com.tencent.weread.eink/' "$rdir/log-chunk";then rm -f "$root/lab/weread-startup-service-grace" "$root/dev/socket/dnsproxyd.hold" "$marker_dir/weread-starting";trim_launcher;fi
  return 0
@@ -209,9 +212,9 @@ net_trace=0;[ ! -e "$base/fast-v197/net-trace" ] || net_trace=1
 # no 2 s check receiving 48 KiB or more (WeRead's background requests and the
 # home network's broadcasts stay far below; a book downloads at 0.1-5 MB per
 # check). Not within 120 s of a wifi-on. While Wi-Fi is off, three failed
-# WeRead server lookups within 5 s (a tap that needs the network) bring up
+# WeRead server lookups within 2 s (a tap that needs the network) bring up
 # the network prompt over WeRead (the launcher's panel window, net-prompt
-# marker); at most once in 2 minutes, and not for 10 minutes after 保持离线
+# marker); at most once a minute, and not for 10 minutes after 保持离线
 # (netprompt-offline). Wi-Fi up in front also keeps the CPU at full speed.
 wifi_auto=0;wifi_quiet_limit=60
 if [ -f "$base/fast-v197/wifi-auto-off" ];then
@@ -219,7 +222,7 @@ if [ -f "$base/fast-v197/wifi-auto-off" ];then
  case "$wifi_quiet_limit" in [3-9][0-9]|[1-5][0-9][0-9]|600) :;; *) wifi_quiet_limit=60;;esac
 fi
 net_rx=;net_tx=;net_quiet=0;wifi_quiet_since=;wifi_on_at=0
-prompt_at=-1000;prompt_quiet_until=0;fail_1=-100;fail_2=-100
+prompt_at=-1000;prompt_quiet_until=0;fail_1=-100;fail_2=-100;net_grace_until=${net_grace_until:-0}
 net_tick(){
  [ "$net_trace" = 1 ] || [ "$wifi_auto" = 1 ] || return 0
  nr=;nt=
@@ -261,14 +264,16 @@ net_prompt_check(){
  net_log_off=$sz
  nf=0
  while read -r fu frest;do fu=${fu%.*};case "$fu" in ''|*[!0-9]*) continue;;esac
-  # The third failure within 5 s: WeRead retrying for something tapped (a
-  # book not downloaded yet gave 3-4 in a burst; background sync gives one).
-  [ $((fu-fail_2)) -gt 5 ] || nf=2
+  # The third failure within 2 s: WeRead retrying for something tapped (a
+  # download from the store gave 4 within 1 s, a book not downloaded yet 3
+  # within 1 s); not within 30 s of WeRead coming up, whose own sync gave
+  # 3 within 1.3 s at a cold start offline (2026-12-14), nor in background.
+  [ "$fu" -lt "$net_grace_until" ] || [ $((fu-fail_2)) -gt 2 ] || nf=2
   fail_2=$fail_1;fail_1=$fu
  done < "$rdir/net-failed.work"
  rm -f "$rdir/net-failed.work"
  [ "$nf" = 2 ] && [ "$mode" = foreground ] && [ "$wifi_seen" = off ] && [ ! -e "$marker_dir/weread-starting" ] || return 0
- [ $((nu-prompt_at)) -ge 120 ] && [ "$nu" -ge "$prompt_quiet_until" ] || return 0
+ [ $((nu-prompt_at)) -ge 60 ] && [ "$nu" -ge "$prompt_quiet_until" ] || return 0
  prompt_at=$nu
  printf '%s\n' "$nu" > "$marker_dir/net-prompt.new" && chmod 0644 "$marker_dir/net-prompt.new" && mv "$marker_dir/net-prompt.new" "$marker_dir/net-prompt"
  echo "RESIDENT_NET_PROMPT up=$nu";plog_event "NET_PROMPT bat=${battery_seen:-?}" || :
@@ -409,7 +414,10 @@ plog_tick(){ # [force]
 # puts every core and the governor back as they were (run-resident-session.sh).
 eco_on=0;eco_state=full;eco_until=0;eco_keep=2
 case "$(cat "$base/device-profile" 2>/dev/null || :)" in sage-*) [ ! -e "$base/fast-v197/eco-enabled" ] || eco_on=1;;esac
-read -r eco_keep 2>/dev/null < "$base/fast-v197/eco-cpus" || :;case "$eco_keep" in 1|2) :;; *) eco_keep=2;;esac
+# fast-v197/eco-cpus: cores kept while reading (1, 2 or 4; 4 = none taken
+# off line, only the governor: a test of the stripes after standby, when
+# cores put back after a standby may have run their clock ahead, 2026-12-14).
+read -r eco_keep 2>/dev/null < "$base/fast-v197/eco-cpus" || :;case "$eco_keep" in 1|2|4) :;; *) eco_keep=2;;esac
 eco_cpus(){ # first-cpu-to-switch value
  c=$1;while [ "$c" -le 3 ];do [ ! -w "/sys/devices/system/cpu/cpu$c/online" ] || echo "$2" > "/sys/devices/system/cpu/cpu$c/online" 2>/dev/null || :;c=$((c+1));done
 }
@@ -429,7 +437,7 @@ eco_tick(){
 }
 eco_background(){
  [ "$eco_on" = 1 ] || return 0
- eco_cpus 1 0;eco_state=background;echo "RESIDENT_ECO state=background online=$(cat /sys/devices/system/cpu/online)"
+ [ "$eco_keep" = 4 ] || eco_cpus 1 0;eco_state=background;echo "RESIDENT_ECO state=background online=$(cat /sys/devices/system/cpu/online)"
 }
 # The launcher opens its settings page once for each new open-tuning marker
 # (contents differ each time): KOReader's 阅读优化 menu item.
