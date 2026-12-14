@@ -223,6 +223,12 @@ if [ -f "$base/fast-v197/wifi-auto-off" ];then
 fi
 net_rx=;net_tx=;net_quiet=0;wifi_quiet_since=;wifi_on_at=0
 prompt_at=-1000;prompt_quiet_until=0;fail_1=-100;fail_2=-100;net_grace_until=${net_grace_until:-0}
+# A development SSH session (port 2222, established) keeps Wi-Fi on: the
+# automatic off cut the connection during installs (2026-12-14).
+ssh_connected(){
+ while read -r sl sa sr ss srest;do case "$sa:$ss" in *:08AE:01) return 0;;esac;done < /proc/net/tcp
+ return 1
+}
 net_tick(){
  [ "$net_trace" = 1 ] || [ "$wifi_auto" = 1 ] || return 0
  nr=;nt=
@@ -242,7 +248,7 @@ net_tick(){
   if [ "$wifi_auto" = 1 ];then
    if [ "$dr" -ge 49152 ] || [ "$mode" != foreground ] || [ "$wifi_seen" != on ] || [ -e "$marker_dir/weread-starting" ];then wifi_quiet_since=
    elif [ -z "$wifi_quiet_since" ];then wifi_quiet_since=$nu
-   elif [ $((nu-wifi_quiet_since)) -ge "$wifi_quiet_limit" ] && [ $((nu-wifi_on_at)) -ge 120 ];then
+   elif [ $((nu-wifi_quiet_since)) -ge "$wifi_quiet_limit" ] && [ $((nu-wifi_on_at)) -ge 120 ] && ! ssh_connected;then
     wifi_quiet_since=;echo "RESIDENT_WIFI_AUTO_OFF quiet=$wifi_quiet_limit"
     plog_event "WIFI_AUTO_OFF bat=${battery_seen:-?}" || :
     wifi_run off
