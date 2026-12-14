@@ -229,7 +229,7 @@ net_tick(){
  fi
  read -r nu nrest < /proc/uptime;nu=${nu%.*}
  if [ -z "$nr" ];then net_rx=;net_tx=;wifi_quiet_since=;net_prompt_check;return 0;fi
- rm -f "$root/lab/net-failed"
+ net_log_off=
  if [ -n "$net_rx" ];then
   dr=$((nr-net_rx));dt=$((nt-net_tx))
   if [ "$net_trace" = 1 ];then
@@ -248,11 +248,17 @@ net_tick(){
  fi
  net_rx=$nr;net_tx=$nt
 }
-# Failed WeRead server lookups (dns-proxy, lab/net-failed: one boot-clock
-# second per line, appended) while Wi-Fi is off: taken here every check.
+# Failed WeRead server lookups (NET_FAILED up=<second> lines in the DNS
+# proxy's log; the proxy cannot write in lab) while Wi-Fi is off: the bytes
+# added since the last check, read every check.
+net_log_off=
 net_prompt_check(){
- [ "$wifi_auto" = 1 ] && [ -f "$root/lab/net-failed" ] || return 0
- mv -f "$root/lab/net-failed" "$rdir/net-failed.work" 2>/dev/null || return 0
+ [ "$wifi_auto" = 1 ] && [ -f "$root/lab/dns-proxy.log" ] || return 0
+ sz=$(wc -c < "$root/lab/dns-proxy.log") || return 0
+ if [ -z "$net_log_off" ] || [ "$sz" -lt "$net_log_off" ];then net_log_off=$sz;return 0;fi
+ [ "$sz" -gt "$net_log_off" ] || return 0
+ tail -c +$((net_log_off+1)) "$root/lab/dns-proxy.log" | head -c $((sz-net_log_off)) | sed -n 's/^NET_FAILED up=//p' > "$rdir/net-failed.work"
+ net_log_off=$sz
  nf=0
  while read -r fu frest;do fu=${fu%.*};case "$fu" in ''|*[!0-9]*) continue;;esac
   # The third failure within 5 s: WeRead retrying for something tapped (a
@@ -281,11 +287,19 @@ wifi_state(){
  printf '%s\n' "$w" > "$marker_dir/wifi.new" && chmod 0644 "$marker_dir/wifi.new" && mv "$marker_dir/wifi.new" "$marker_dir/wifi"
  plog_event "WIFI state=$w bat=${battery_seen:-?}" || :
 }
+wifi_req_at=-100
 wifi_run(){ # off | on
+ # One Wi-Fi script at a time: two wifi-on 2 s apart ran two KOReader
+ # restore scripts at once, which both failed to connect and left a
+ # supplicant that made the third fail too (2026-12-14). The restore script
+ # detaches (connecting or failing takes 10-20 s), so the guard is time.
+ read -r wq wrest < /proc/uptime;wq=${wq%.*}
+ if [ $((wq-wifi_req_at)) -lt 25 ];then echo "RESIDENT_WIFI_BUSY_IGNORED $1";return 0;fi
+ wifi_req_at=$wq
  kp=${reader_cache# };kp=${kp%%:*};we=
  [ -z "$kp" ] || we=$(tr '\0' '\n' < "/proc/$kp/environ" 2>/dev/null | grep -E '^(INTERFACE|WIFI_MODULE|PLATFORM|PRODUCT)=[A-Za-z0-9_.-]+$' || :)
  echo "RESIDENT_WIFI_REQUEST $1"
- if [ "$1" = on ];then read -r wifi_on_at wrest < /proc/uptime;wifi_on_at=${wifi_on_at%.*};wifi_quiet_since=;fi
+ if [ "$1" = on ];then wifi_on_at=$wq;wifi_quiet_since=;fi
  (
   # Not the nap FIFO's descriptor: wpa_supplicant (a daemon started here)
   # kept it, which kept the lab image busy at shutdown (2026-12-10, exit 4).

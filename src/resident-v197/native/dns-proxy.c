@@ -112,16 +112,17 @@ static void stop(int sig){(void)sig;stopped=1;}
  * names downloading a book or the book store need. Off: no names logged. */
 static int trace_names;
 /* Network prompt (2026-12-14, step B, fast-v197/wifi-auto-off): each failed
- * lookup of WeRead's API or content host appends its boot-clock second to
- * lab/net-failed; resident-loop takes the file every check and, Wi-Fi being
- * off, offers to connect when a tap evidently needed the network. */
+ * lookup of WeRead's API or content host prints "NET_FAILED up=<boot-clock
+ * second>" to this proxy's log (lab/dns-proxy.log: the proxy runs as an
+ * unprivileged uid and cannot create files in lab); resident-loop reads the
+ * new lines every check and, Wi-Fi being off, offers to connect when a tap
+ * evidently needed the network. */
 static int note_failures;
 static void note_failed(const char *name){
  if(!note_failures||!name)return;
  if(strcmp(name,"i.weread.qq.com")!=0&&strcmp(name,"res.weread.qq.com")!=0)return;
  struct timespec t;clock_gettime(CLOCK_BOOTTIME,&t);
- FILE *f=fopen("/tmp/kobo-android-runtime/lab/net-failed","a");if(!f)return;
- fprintf(f,"%ld\n",(long)t.tv_sec);fclose(f);
+ printf("NET_FAILED up=%ld\n",(long)t.tv_sec);fflush(stdout);
 }
 static char trace_buf[300];
 static const char *trace(const char *name){

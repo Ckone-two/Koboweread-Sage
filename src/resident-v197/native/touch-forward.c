@@ -180,6 +180,16 @@ static long long proc_ticks(int pid){
  }
  fclose(f);return ticks;
 }
+/* Network prompt (2026-12-14, step B, fast-v197/wifi-auto-off): no standby
+ * while WeRead is still looking up servers (the DNS proxy's log written in
+ * the last 8 s). A download tapped with Wi-Fi off fails 3 lookups ~5 s after
+ * the tap; standby 6 s after it froze resident-loop before it saw them, and
+ * the connect prompt came only at the next touch, 90 s later. */
+static int dns_hold;
+static int dns_recent(void){
+ struct stat st;if(!dns_hold||stat("/tmp/kobo-android-runtime/lab/dns-proxy.log",&st)!=0)return 0;
+ time_t d=time(NULL)-st.st_mtime;return d>=-2&&d<8;
+}
 /* Seconds the system was in standby, or -1 when it did not go (a wakeup event
  * came first, or the kernel refused). An RTC alarm bounds it: the idle suspend
  * must still come on time. */
@@ -319,6 +329,7 @@ int main(int argc,char **argv){
  unsigned standby_count=0,standby_fail=0;long long display_ticks=-2;
  {const char *v=getenv("KOBO_STANDBY_SECONDS");if(resident && v){char *e;long x=strtol(v,&e,10);if(!*e && x>=3 && x<=60){standby_on=1;standby_idle=(double)x;}}}
  if(standby_on)printf("HOST_IDLE_STANDBY_READY idle=%.0f\n",standby_idle);
+ dns_hold=standby_on&&access("/mnt/onboard/.adds/kobo-android-lab/fast-v197/wifi-auto-off",F_OK)==0;
  /* Idle polling (2026-12-10, P2 battery): with nothing pressed, held or
   * pending the loop wakes every 500 ms instead of every 100 ms, and on any
   * input the bridge is poked (SIGUSR1, at most every 0.3 s) so it polls fast
@@ -484,7 +495,7 @@ int main(int argc,char **argv){
    if(idle>=standby_idle && tick>=standby_next && tick>=display_busy_until && display_pid &&
       !button && !down && !hold.state && !edge.state && !physical_keys.pressed && !cover_closed && !touch_stuck && !swipe.active &&
       access("/sys/class/net/wlan0",F_OK)!=0 &&
-      access("/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/weread-starting",F_OK)!=0 && on_battery()){
+      access("/tmp/kobo-android-runtime/data/local/tmp/kobo-resident/weread-starting",F_OK)!=0 && on_battery() && !dns_recent()){
     unsigned alarm=900;
     if(idle_timeout){double left=idle_timeout-idle;alarm=left<1?1:(unsigned)(left+0.999);}
     double m0=now(),slept=enter_standby(alarm),m1=now();
