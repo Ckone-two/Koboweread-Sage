@@ -111,6 +111,18 @@ static void stop(int sig){(void)sig;stopped=1;}
  * resident loop's NET_TRACE lines use) and the name asked for, to learn which
  * names downloading a book or the book store need. Off: no names logged. */
 static int trace_names;
+/* Network prompt (2026-12-14, step B, fast-v197/wifi-auto-off): each failed
+ * lookup of WeRead's API or content host appends its boot-clock second to
+ * lab/net-failed; resident-loop takes the file every check and, Wi-Fi being
+ * off, offers to connect when a tap evidently needed the network. */
+static int note_failures;
+static void note_failed(const char *name){
+ if(!note_failures||!name)return;
+ if(strcmp(name,"i.weread.qq.com")!=0&&strcmp(name,"res.weread.qq.com")!=0)return;
+ struct timespec t;clock_gettime(CLOCK_BOOTTIME,&t);
+ FILE *f=fopen("/tmp/kobo-android-runtime/lab/net-failed","a");if(!f)return;
+ fprintf(f,"%ld\n",(long)t.tv_sec);fclose(f);
+}
 static char trace_buf[300];
 static const char *trace(const char *name){
  if(!trace_names)return "";
@@ -154,7 +166,7 @@ static void query(int fd){
   lookup_status=rc==EAI_AGAIN?STATUS_PRIMARY_AGAIN:STATUS_PRIMARY_OK;
   if(rc==EAI_AGAIN&&resident&&lookup_mode==MODE_PROBE){int retry=fallback_lookup(name,service,hp,&result,&via);if(retry!=EAI_AGAIN){rc=retry;own=!retry;}}
  }
- if(rc){failed(fd,rc==EAI_AGAIN?2:rc==EAI_NONAME?8:4);printf("HOST_DNS_LOOKUP_FAILED uid=%u resolver_error=%d%s%s%s\n",peer.uid,rc,via?" via=":"",via?via:"",trace(name));return;}
+  if(rc){note_failed(name);failed(fd,rc==EAI_AGAIN?2:rc==EAI_NONAME?8:4);printf("HOST_DNS_LOOKUP_FAILED uid=%u resolver_error=%d%s%s%s\n",peer.uid,rc,via?" via=":"",via?via:"",trace(name));return;}
  int total=0;for(struct addrinfo *a=result;a;a=a->ai_next){if(++total>64||(a->ai_family!=AF_INET&&a->ai_family!=AF_INET6)){if(!own)freeaddrinfo(result);failed(fd,4);return;}}
  if(all(fd,"222\0",4)){if(!own)freeaddrinfo(result);return;}
  for(struct addrinfo *a=result;a;a=a->ai_next){
@@ -170,6 +182,7 @@ int main(int argc,char **argv){
  else if(argc==2&&!strcmp(argv[1],"--host-default-resident")){host_default=1;resident=1;max_seconds=2592000;}
  else if(argc!=1)return 2;
  if(geteuid()!=0||close_inherited_fds()<0)return 2;setvbuf(stdout,NULL,_IONBF,0);
+ note_failures=access("/mnt/onboard/.adds/kobo-android-lab/fast-v197/wifi-auto-off",F_OK)==0;
  trace_names=access("/mnt/onboard/.adds/kobo-android-lab/fast-v197/net-trace",F_OK)==0;
  struct stat s;if(lstat("/tmp/kobo-android-runtime/dev/socket",&s)||!S_ISDIR(s.st_mode)||s.st_uid!=0||(s.st_mode&0022))return 3;
  if(lstat(path,&s)==0||errno!=ENOENT)return 4;

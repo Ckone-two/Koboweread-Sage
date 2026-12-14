@@ -50,7 +50,7 @@ public class HomeActivity extends Activity {
   if(panelOnly()){
    getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
    getWindow().setFormat(android.graphics.PixelFormat.TRANSLUCENT);getWindow().setWindowAnimations(0);
-   resident=true;panelLayout();System.out.println("APK_PANEL_ONCREATE");return;
+   resident=true;if(netPromptRequested())promptLayout();else panelLayout();System.out.println("APK_PANEL_ONCREATE");return;
   }
   resident=RESIDENT.isFile();
   if(resident){residentLayout();System.out.println("APK_HOME_ONCREATE resident=1");return;}
@@ -477,8 +477,66 @@ public class HomeActivity extends Activity {
   c.addView(label(name,12,MONO,MID));TextView v=label(value,16,MONO,INK);v.setPadding(0,px(4),0,0);c.addView(v);
   grid.addView(c,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));grid.addView(hair(true,1));return v;
  }
+  // ---- Network prompt (2026-12-14, step B): Wi-Fi is off to save power
+ // (page-turn standby needs it off) and WeRead just failed to reach its
+ // server after a tap, e.g. a book not yet downloaded. The host writes the
+ // net-prompt marker (its /proc/uptime second) and asks the in-WeRead helper
+ // for this panel window; a fresh, unseen marker shows this card instead of
+ // the control panel. 连接 Wi-Fi: wifi-on, then "tap again" once connected.
+ // 保持离线: the host does not ask again for 10 minutes.
+ private static final File NET_PROMPT=new File("/data/local/tmp/kobo-resident/net-prompt");
+ private boolean promptShown;private TextView promptConnect;private int promptPolls;
+ private boolean netPromptRequested(){
+  String mark=readLine(NET_PROMPT);if(mark==null)return false;
+  double at;try{at=Double.parseDouble(mark.trim());}catch(NumberFormatException e){return false;}
+  if(Math.abs(android.os.SystemClock.elapsedRealtime()/1000.0-at)>20)return false;
+  File seen=new File(getFilesDir(),"net-prompt.seen");
+  if(mark.equals(readLine(seen)))return false;
+  try(FileOutputStream out=new FileOutputStream(seen)){out.write((mark+"\n").getBytes("UTF-8"));}catch(Exception error){return false;}
+  System.out.println("APK_NET_PROMPT mark="+mark);return true;
+ }
+ private void promptLayout(){
+  tocShown=false;tuningShown=false;panelShown=false;promptShown=true;buttons.clear();wifiButton=null;wifiOn=null;
+  k=getResources().getDisplayMetrics().widthPixels/720f;
+  LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(Color.TRANSPARENT);
+  screen.setPadding(px(40),px(150),px(40),0);
+  LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);card.setPadding(px(32),px(28),px(32),px(28));card.setBackground(box(Color.WHITE,2f));
+  card.addView(label("需要联网",30,SERIF,INK));
+  TextView body=label("为了省电，Wi-Fi 已自动关闭。刚才的操作要连网才能完成，比如打开还没下载的书。",17,android.graphics.Typeface.DEFAULT,INK);
+  body.setPadding(0,px(16),0,0);body.setLineSpacing(px(6),1f);card.addView(body);
+  LinearLayout row=new LinearLayout(this);row.setOrientation(LinearLayout.HORIZONTAL);row.setPadding(0,px(26),0,0);
+  promptConnect=label("连接 Wi-Fi",20,SERIF,Color.WHITE);promptConnect.setGravity(Gravity.CENTER);promptConnect.setBackgroundColor(INK);promptConnect.setPadding(0,px(20),0,px(20));
+  promptConnect.setOnClickListener(new View.OnClickListener(){public void onClick(View v){promptConnect();}});
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1);lp.rightMargin=px(16);row.addView(promptConnect,lp);
+  TextView stay=label("保持离线",20,SERIF,INK);stay.setGravity(Gravity.CENTER);stay.setBackground(box(Color.WHITE,2f));stay.setPadding(0,px(20),0,px(20));
+  stay.setOnClickListener(new View.OnClickListener(){public void onClick(View v){if(promptConnect.isEnabled()){request("netprompt-offline","");promptClose();}else promptClose();}});
+  row.addView(stay,new LinearLayout.LayoutParams(0,LinearLayout.LayoutParams.WRAP_CONTENT,1));card.addView(row);
+  status=label("",16,android.graphics.Typeface.DEFAULT,MID);status.setPadding(0,px(18),0,0);card.addView(status);
+  screen.addView(card,new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,LinearLayout.LayoutParams.WRAP_CONTENT));
+  setContentView(screen);System.out.println("APK_NET_PROMPT_SHOWN");
+ }
+ private void promptConnect(){
+  if(!promptConnect.isEnabled())return;
+  if(!request("wifi-on","正在连接 Wi-Fi，大约 10 秒…"))return;
+  promptConnect.setEnabled(false);promptConnect.setText("正在连接…");
+  promptPolls=40;handler.removeCallbacks(promptPoll);handler.postDelayed(promptPoll,1000);
+ }
+ private final Runnable promptPoll=new Runnable(){public void run(){
+  if(!promptShown)return;
+  if("on".equals(readLine(WIFI_STATE))){
+   promptConnect.setText("已连接");status.setText("已连接。请再点一次刚才的书或按钮。");System.out.println("APK_NET_PROMPT_CONNECTED");
+   handler.postDelayed(new Runnable(){public void run(){promptClose();}},2500);return;
+  }
+  if(--promptPolls>0){handler.postDelayed(this,1000);return;}
+  promptConnect.setText("连接 Wi-Fi");promptConnect.setEnabled(true);
+  status.setText("没有连上。可以再试一次，或稍后在下拉面板里打开 Wi-Fi。");
+ }};
+ private void promptClose(){
+  if(!promptShown)return;
+  promptShown=false;handler.removeCallbacks(promptPoll);finish();overridePendingTransition(0,0);System.out.println("APK_NET_PROMPT_CLOSED");
+ }
  private void panelLayout(){
-  tocShown=false;tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
+  tocShown=false;promptShown=false;tuningShown=false;panelShown=true;ui=0.55f;buttons.clear();shutdownArmed=0;wifiButton=null;
   k=getResources().getDisplayMetrics().widthPixels/720f;
   LinearLayout screen=new LinearLayout(this);screen.setOrientation(LinearLayout.VERTICAL);screen.setBackgroundColor(panelOnly()?Color.TRANSPARENT:Color.WHITE);
   LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setPadding(px(32),px(22),px(32),0);root.setBackgroundColor(Color.WHITE);screen.addView(root);
@@ -755,12 +813,12 @@ public class HomeActivity extends Activity {
   if(restartButton!=null&&restartButton.getText().toString().startsWith("正在"))return;
   tuneStatus.setText(!ok?"设置还没保存好，请稍候再看。":changed?"已保存。点下面“重启微信读书”后生效。":"已保存，与当前运行的设置相同。");
  }};
- @Override public void onBackPressed(){if(panelShown){panelClose();return;}if(tuningShown){leaveTuningPage();return;}super.onBackPressed();}
+ @Override public void onBackPressed(){if(promptShown){promptClose();return;}if(panelShown){panelClose();return;}if(tuningShown){leaveTuningPage();return;}super.onBackPressed();}
  // The panel is laid out here, before the window is shown again: from
  // onResume the old page was on the e-ink screen for a moment first.
  private boolean panelFresh;
  @Override protected void onNewIntent(Intent intent){super.onNewIntent(intent);
-  if(panelOnly()){if(!panelShown)panelLayout();return;}
+  if(panelOnly()){if(netPromptRequested()){promptLayout();return;}if(!panelShown&&!promptShown)panelLayout();return;}
   if(resident&&openPanelRequested()){panelLayout();panelFresh=true;return;}
   if(tuningShown){residentLayout();residentStatus();}}
  private final Runnable openTimeout=new Runnable(){public void run(){
@@ -791,7 +849,7 @@ public class HomeActivity extends Activity {
  }
  @Override protected void onResume(){super.onResume();homeResumed=true;
   for(TextView b:buttons)if(b!=openButton||!openPending)look(b,false);
-  if(panelOnly()){if(panelShown)panelStatus();System.out.println("APK_PANEL_READY");return;}
+  if(panelOnly()){if(panelShown)panelStatus();System.out.println(promptShown?"APK_NET_PROMPT_READY":"APK_PANEL_READY");return;}
   if(resident){
    if(panelFresh){panelFresh=false;panelStatus();System.out.println("APK_RESIDENT_PANEL_READY");return;}
    if(openPanelRequested()){panelLayout();System.out.println("APK_RESIDENT_PANEL_READY");return;}

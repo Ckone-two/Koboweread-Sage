@@ -203,28 +203,79 @@ wifi_seen=
 # bytes every check (2 s in front) while they move, and every WeRead activity
 # start, with /proc/uptime seconds like the DNS proxy's lines. No fork.
 net_trace=0;[ ! -e "$base/fast-v197/net-trace" ] || net_trace=1
-net_rx=;net_tx=;net_quiet=0
-net_trace_tick(){
- [ "$net_trace" = 1 ] || return 0
+# Automatic Wi-Fi (2026-12-14, step B; fast-v197/wifi-auto-off holds the
+# quiet seconds, 30-600, empty = 60; no file = off). Page-turn standby needs
+# Wi-Fi off, so in front Wi-Fi goes off after that long without a download:
+# no 2 s check receiving 48 KiB or more (WeRead's background requests and the
+# home network's broadcasts stay far below; a book downloads at 0.1-5 MB per
+# check). Not within 120 s of a wifi-on. While Wi-Fi is off, three failed
+# WeRead server lookups within 5 s (a tap that needs the network) bring up
+# the network prompt over WeRead (the launcher's panel window, net-prompt
+# marker); at most once in 2 minutes, and not for 10 minutes after 保持离线
+# (netprompt-offline). Wi-Fi up in front also keeps the CPU at full speed.
+wifi_auto=0;wifi_quiet_limit=60
+if [ -f "$base/fast-v197/wifi-auto-off" ];then
+ wifi_auto=1;read -r wifi_quiet_limit 2>/dev/null < "$base/fast-v197/wifi-auto-off" || :
+ case "$wifi_quiet_limit" in [3-9][0-9]|[1-5][0-9][0-9]|600) :;; *) wifi_quiet_limit=60;;esac
+fi
+net_rx=;net_tx=;net_quiet=0;wifi_quiet_since=;wifi_on_at=0
+prompt_at=-1000;prompt_quiet_until=0;fail_1=-100;fail_2=-100
+net_tick(){
+ [ "$net_trace" = 1 ] || [ "$wifi_auto" = 1 ] || return 0
  nr=;nt=
  if [ -e /sys/class/net/wlan0 ];then
   # "wlan0: rx_bytes 7 more rx fields tx_bytes ..." (the colon may touch the number)
   while read -r nl;do case "$nl" in wlan0:*) set -- ${nl#wlan0:};nr=$1;nt=$9;break;;esac;done < /proc/net/dev
  fi
- if [ -z "$nr" ];then net_rx=;net_tx=;return 0;fi
+ read -r nu nrest < /proc/uptime;nu=${nu%.*}
+ if [ -z "$nr" ];then net_rx=;net_tx=;wifi_quiet_since=;net_prompt_check;return 0;fi
+ rm -f "$root/lab/net-failed"
  if [ -n "$net_rx" ];then
   dr=$((nr-net_rx));dt=$((nt-net_tx))
-  read -r nu nrest < /proc/uptime
-  if [ "$dr" -gt 0 ] || [ "$dt" -gt 0 ];then echo "NET_TRACE up=$nu rx=$dr tx=$dt";net_quiet=0
-  else net_quiet=$((net_quiet+1));[ $((net_quiet%15)) != 0 ] || echo "NET_TRACE up=$nu quiet=$net_quiet";fi
+  if [ "$net_trace" = 1 ];then
+   if [ "$dr" -gt 0 ] || [ "$dt" -gt 0 ];then echo "NET_TRACE up=$nu rx=$dr tx=$dt";net_quiet=0
+   else net_quiet=$((net_quiet+1));[ $((net_quiet%15)) != 0 ] || echo "NET_TRACE up=$nu quiet=$net_quiet";fi
+  fi
+  if [ "$wifi_auto" = 1 ];then
+   if [ "$dr" -ge 49152 ] || [ "$mode" != foreground ] || [ "$wifi_seen" != on ] || [ -e "$marker_dir/weread-starting" ];then wifi_quiet_since=
+   elif [ -z "$wifi_quiet_since" ];then wifi_quiet_since=$nu
+   elif [ $((nu-wifi_quiet_since)) -ge "$wifi_quiet_limit" ] && [ $((nu-wifi_on_at)) -ge 120 ];then
+    wifi_quiet_since=;echo "RESIDENT_WIFI_AUTO_OFF quiet=$wifi_quiet_limit"
+    plog_event "WIFI_AUTO_OFF bat=${battery_seen:-?}" || :
+    wifi_run off
+   fi
+  fi
  fi
  net_rx=$nr;net_tx=$nt
+}
+# Failed WeRead server lookups (dns-proxy, lab/net-failed: one boot-clock
+# second per line, appended) while Wi-Fi is off: taken here every check.
+net_prompt_check(){
+ [ "$wifi_auto" = 1 ] && [ -f "$root/lab/net-failed" ] || return 0
+ mv -f "$root/lab/net-failed" "$rdir/net-failed.work" 2>/dev/null || return 0
+ nf=0
+ while read -r fu frest;do fu=${fu%.*};case "$fu" in ''|*[!0-9]*) continue;;esac
+  # The third failure within 5 s: WeRead retrying for something tapped (a
+  # book not downloaded yet gave 3-4 in a burst; background sync gives one).
+  [ $((fu-fail_2)) -gt 5 ] || nf=2
+  fail_2=$fail_1;fail_1=$fu
+ done < "$rdir/net-failed.work"
+ rm -f "$rdir/net-failed.work"
+ [ "$nf" = 2 ] && [ "$mode" = foreground ] && [ "$wifi_seen" = off ] && [ ! -e "$marker_dir/weread-starting" ] || return 0
+ [ $((nu-prompt_at)) -ge 120 ] && [ "$nu" -ge "$prompt_quiet_until" ] || return 0
+ prompt_at=$nu
+ printf '%s\n' "$nu" > "$marker_dir/net-prompt.new" && chmod 0644 "$marker_dir/net-prompt.new" && mv "$marker_dir/net-prompt.new" "$marker_dir/net-prompt"
+ echo "RESIDENT_NET_PROMPT up=$nu";plog_event "NET_PROMPT bat=${battery_seen:-?}" || :
+ helper_request helper-panel || echo RESIDENT_NET_PROMPT_FAILED
 }
 wifi_state(){
  w=off
  if [ -e /sys/class/net/wlan0 ];then
   w=busy;while read -r wi wd wrest;do [ "$wd" = 00000000 ] && { w=on;break; };done < /proc/net/route
  fi
+ # Wi-Fi up in front: all cores at full speed (syncing, downloading and
+ # opening books were slow at 2 cores); Wi-Fi off lets eco go back to reading.
+ if [ "$w" != off ] && [ "$mode" = foreground ];then eco_full 10;fi
  [ "$w" != "$wifi_seen" ] || return 0
  wifi_seen=$w
  printf '%s\n' "$w" > "$marker_dir/wifi.new" && chmod 0644 "$marker_dir/wifi.new" && mv "$marker_dir/wifi.new" "$marker_dir/wifi"
@@ -234,6 +285,7 @@ wifi_run(){ # off | on
  kp=${reader_cache# };kp=${kp%%:*};we=
  [ -z "$kp" ] || we=$(tr '\0' '\n' < "/proc/$kp/environ" 2>/dev/null | grep -E '^(INTERFACE|WIFI_MODULE|PLATFORM|PRODUCT)=[A-Za-z0-9_.-]+$' || :)
  echo "RESIDENT_WIFI_REQUEST $1"
+ if [ "$1" = on ];then read -r wifi_on_at wrest < /proc/uptime;wifi_on_at=${wifi_on_at%.*};wifi_quiet_since=;fi
  (
   # Not the nap FIFO's descriptor: wpa_supplicant (a daemon started here)
   # kept it, which kept the lab image busy at shutdown (2026-12-10, exit 4).
@@ -631,7 +683,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
-   light_state;battery_state;wifi_state;net_trace_tick
+   light_state;battery_state;wifi_state;net_tick
    if low_battery;then
     if [ "$lb_level" -le 3 ];then
      echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen"
@@ -667,6 +719,7 @@ resident_main(){
    set-*) tune_set "${app_word#set-}";app_word=;;
    light-*) light_set "${app_word#light-}";app_word=;;
    wifi-off|wifi-on) wifi_run "${app_word#wifi-}";app_word=;;
+   netprompt-offline) read -r nu nrest < /proc/uptime;nu=${nu%.*};prompt_quiet_until=$((nu+600));echo RESIDENT_NET_PROMPT_OFFLINE;plog_event "NET_PROMPT_OFFLINE" || :;app_word=;;
    # From the panel: back to the book, then a full refresh of it, or a suspend
    # as by a short power press (the book in front again on wake).
    panel-refresh) if helper_request helper-resume;then nap 1.5;rm -f "$root/lab/interactive-refresh-request.tmp";printf 'refresh\n' > "$root/lab/interactive-refresh-request.tmp" && chmod 0400 "$root/lab/interactive-refresh-request.tmp" && mv "$root/lab/interactive-refresh-request.tmp" "$root/lab/interactive-refresh-request";fi;app_word=;;
