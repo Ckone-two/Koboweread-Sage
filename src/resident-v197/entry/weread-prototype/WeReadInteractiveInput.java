@@ -167,6 +167,28 @@ public final class WeReadInteractiveInput {
   }
   System.out.println("WEREAD_AOSP_PINYIN_NOT_REGISTERED");
  }
+ // Screen kind for Wi-Fi by screen (Kobo Sage, 2026-12-22, local-54): every
+ // 2 s the live focus kind (2 = WeRead's main activity: shelf, store, book
+ // details; 3 = the reader; 4 = our launcher or panel; 0/1 = other) goes to
+ // /data/local/tmp/kobo-resident/screen when it changes, for resident-loop.sh.
+ // A frozen session (standby, background) simply stops the thread with it.
+ private static void startScreenWatch(final LiveFocusClient live){
+  Thread watch=new Thread(new Runnable(){public void run(){
+   int last=-1;File marker=new File("/data/local/tmp/kobo-resident/screen"),temporary=new File("/data/local/tmp/kobo-resident/screen.new");
+   while(true){
+    try{
+     int kind=live.query();
+     if(kind!=last){
+      try(FileOutputStream out=new FileOutputStream(temporary)){out.write(('0'+kind));out.write('\n');}
+      Os.chmod(temporary.getPath(),0644);
+      if(temporary.renameTo(marker)){last=kind;System.out.println("WEREAD_SCREEN kind="+kind);}
+     }
+    }catch(Throwable error){if(last!=-2)System.out.println("WEREAD_SCREEN_FAILED "+error);last=-2;}
+    SystemClock.sleep(2000);
+   }
+  }},"screen-watch");
+  watch.setDaemon(true);watch.start();
+ }
  public static void main(String[] args)throws Exception {
   // "resident": long-lived helper of the resident launcher session. It accepts
   // one host forwarder at a time, again after each background period.
@@ -205,6 +227,7 @@ public final class WeReadInteractiveInput {
     if("helper-launch".equals(name) || "helper-seg".equals(name) || "helper-home".equals(name) || "helper-resume".equals(name) || "helper-panel".equals(name))handleRequest(requestContext,live,name);}};
    requests.startWatching();
    System.out.println("WEREAD_HELPER_REQUESTS_READY");
+   startScreenWatch(live);
   }
   System.out.println("ANDROID_TOUCH_PROBE_WINDOW_READY target=verified-weread uid=10007"+(resident?" resident=1 launcher_kind=4":""));
   new Thread(new Runnable(){public void run(){do{boolean down=false,dropping=false;long downTime=0,gestureLease=0;IBinder pinyinWindow=null;int lastX=0,lastY=0,downX=0,downY=0;try{

@@ -222,6 +222,28 @@ if [ -f "$base/fast-v197/wifi-auto-off" ];then
  case "$wifi_quiet_limit" in [3-9][0-9]|[1-5][0-9][0-9]|600) :;; *) wifi_quiet_limit=60;;esac
 fi
 net_rx=;net_tx=;net_quiet=0;wifi_quiet_since=;wifi_on_at=0
+# Wi-Fi by screen (2026-12-22, local-54; fast-v197/wifi-by-screen, with
+# wifi-auto-off): the automatic off counts only in the reader (screen kind 3
+# from the input helper's $marker_dir/screen); in WeRead's main activity
+# (shelf, store, book details: kind 2) Wi-Fi stays on. Back from the reader
+# to kind 2, a Wi-Fi this loop turned off itself comes on again; one turned
+# off by hand (the panel, 保持离线) stays off. Since local-53 WeRead retries on
+# its own once the network is back.
+wifi_screen=0;[ "$wifi_auto" = 1 ] && [ -e "$base/fast-v197/wifi-by-screen" ] && wifi_screen=1
+screen_seen=;wifi_auto_offed=0
+screen_state(){
+ [ "$wifi_screen" = 1 ] || return 0
+ sk=;read -r sk 2>/dev/null < "$marker_dir/screen" || :
+ case "$sk" in 2|3) :;; *) return 0;;esac   # 0/1/4 (dialogs, our panel): keep the last
+ [ "$sk" != "$screen_seen" ] || return 0
+ sp=$screen_seen;screen_seen=$sk;echo "RESIDENT_SCREEN kind=$sk"
+ if [ "$sp" = 3 ] && [ "$sk" = 2 ] && [ "$wifi_auto_offed" = 1 ] && [ "$wifi_seen" = off ] && [ "$mode" = foreground ];then
+  read -r so srest < /proc/uptime;so=${so%.*}
+  plog_event "WIFI_SCREEN_ON bat=${battery_seen:-?}" || :
+  wifi_run on
+  [ "$wifi_on_at" -lt "$so" ] || wifi_auto_offed=0
+ fi
+}
 prompt_at=-1000;prompt_quiet_until=0;fail_1=-100;fail_2=-100;net_grace_until=${net_grace_until:-0}
 # A development SSH session (port 2222, established) keeps Wi-Fi on: the
 # automatic off cut the connection during installs (2026-12-14).
@@ -246,12 +268,12 @@ net_tick(){
    else net_quiet=$((net_quiet+1));[ $((net_quiet%15)) != 0 ] || echo "NET_TRACE up=$nu quiet=$net_quiet";fi
   fi
   if [ "$wifi_auto" = 1 ];then
-   if [ "$dr" -ge 49152 ] || [ "$mode" != foreground ] || [ "$wifi_seen" != on ] || [ -e "$marker_dir/weread-starting" ];then wifi_quiet_since=
+   if [ "$dr" -ge 49152 ] || [ "$mode" != foreground ] || [ "$wifi_seen" != on ] || [ -e "$marker_dir/weread-starting" ] || { [ "$wifi_screen" = 1 ] && [ "$screen_seen" != 3 ]; };then wifi_quiet_since=
    elif [ -z "$wifi_quiet_since" ];then wifi_quiet_since=$nu
    elif [ $((nu-wifi_quiet_since)) -ge "$wifi_quiet_limit" ] && [ $((nu-wifi_on_at)) -ge 120 ] && ! ssh_connected;then
     wifi_quiet_since=;echo "RESIDENT_WIFI_AUTO_OFF quiet=$wifi_quiet_limit"
     plog_event "WIFI_AUTO_OFF bat=${battery_seen:-?}" || :
-    wifi_run off
+    wifi_run off;wifi_auto_offed=1
    fi
   fi
  fi
@@ -474,7 +496,7 @@ trim_launcher(){
 }
 start_input_helper(){
  if [ -n "$touch_java_pid" ] && kill -0 "$touch_java_pid" 2>/dev/null;then return 0;fi
- rm -f "$root/dev/socket/kobo_touch_probe"
+ rm -f "$root/dev/socket/kobo_touch_probe" "$marker_dir/screen";screen_seen=
  CLASSPATH=/lab/native-resolution/weread-process-entry.dex:/lab/install-framework-probe.dex KOBO_VM_SHIM=1 "$root/lab/legacy-exec" "$root" /system/bin/app_process32 -Xnorelocate -Xnoimage-dex2oat -Xnodex2oat /system/bin WeReadInteractiveInput resident > "$root/lab/touch-probe.log" 2>&1 &
  touch_java_pid=$!
  poll_until 300 'grep -q ANDROID_TOUCH_PROBE_WINDOW_READY "$root/lab/touch-probe.log" || ! kill -0 "$touch_java_pid" 2>/dev/null' || :
@@ -639,6 +661,7 @@ resident_main(){
  rm -f "$marker_dir/frontlight";light_seen=;light_state
  rm -f "$marker_dir/battery";battery_seen=;battery_state
  rm -f "$marker_dir/wifi";wifi_seen=;wifi_state
+ wifi_auto_offed=0
  # Standby between page turns (2026-12-07, experiment): fast-v197/standby-seconds
  # holds the idle seconds (3-60) before standby; no file = off.
  standby_seconds=;[ ! -f "$base/fast-v197/standby-seconds" ] || read -r standby_seconds 2>/dev/null < "$base/fast-v197/standby-seconds" || :
@@ -712,7 +735,7 @@ resident_main(){
   [ "$mode" != background ] || [ -e "$base/resident-v197/bgquiet-disabled" ] || check_every=1
   if [ $((log_tick%check_every)) = 0 ];then
    scan_log || return $?
-   light_state;battery_state;wifi_state;net_tick
+   light_state;battery_state;wifi_state;screen_state;net_tick
    if low_battery;then
     if [ "$lb_level" -le 3 ];then
      echo "RESIDENT_LOW_BATTERY_SHUTDOWN battery=$battery_seen"
@@ -747,8 +770,8 @@ resident_main(){
   case "$app_word" in
    set-*) tune_set "${app_word#set-}";app_word=;;
    light-*) light_set "${app_word#light-}";app_word=;;
-   wifi-off|wifi-on) wifi_run "${app_word#wifi-}";app_word=;;
-   netprompt-offline) read -r nu nrest < /proc/uptime;nu=${nu%.*};prompt_quiet_until=$((nu+600));echo RESIDENT_NET_PROMPT_OFFLINE;plog_event "NET_PROMPT_OFFLINE" || :;app_word=;;
+   wifi-off|wifi-on) wifi_run "${app_word#wifi-}";wifi_auto_offed=0;app_word=;;
+   netprompt-offline) read -r nu nrest < /proc/uptime;nu=${nu%.*};prompt_quiet_until=$((nu+600));wifi_auto_offed=0;echo RESIDENT_NET_PROMPT_OFFLINE;plog_event "NET_PROMPT_OFFLINE" || :;app_word=;;
    # From the panel: back to the book, then a full refresh of it, or a suspend
    # as by a short power press (the book in front again on wake).
    panel-refresh) if helper_request helper-resume;then nap 1.5;rm -f "$root/lab/interactive-refresh-request.tmp";printf 'refresh\n' > "$root/lab/interactive-refresh-request.tmp" && chmod 0400 "$root/lab/interactive-refresh-request.tmp" && mv "$root/lab/interactive-refresh-request.tmp" "$root/lab/interactive-refresh-request";fi;app_word=;;
