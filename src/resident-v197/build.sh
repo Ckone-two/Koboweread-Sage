@@ -48,6 +48,25 @@ mkdir -p "$t/fw/source" "$t/fw/classes" "$t/fw/dex"
 sed "$( [ "${KOBO_PROFILE:-libra2}" = sage ] && echo 's/^//' || echo 's/captureVirtualFramebuffer(720,960)/captureVirtualFramebuffer(632,840)/')" "$o/launcher-prototype/verified-system96/FrameworkProbe-before96.java" > "$t/fw/source/FrameworkProbe.java"
 f=$o/framework-prototype
 sed 's/eth0/wlan0/g' "$f/HostDefaultConnectivityService.java" > "$t/fw/source/HostDefaultConnectivityService.java"
+# Kobo Sage (2026-12-22, local-53): real connection changes for the apps.
+# WeRead's WRNetworkCallBack only tells its modules (offline downloads...) the
+# network is back when the default network has NET_CAPABILITY_VALIDATED (16);
+# this network never had it, so after the Wi-Fi came back nothing retried
+# until a restart. The snapshot is only "connected" with a default route and
+# an address on wlan0 (the host's own reachability), so report it validated
+# then, as a stock Android does once its check passed (or is set to ignore).
+# The watcher also sends the stock CONNECTIVITY_ACTION sticky broadcast on
+# each change (Glide and other receivers) and logs it.
+perl -0pi -e '
+ s/(import android\.content\.Context;)/$1\nimport android.content.Intent;/;
+ s#   // Default capabilities are TRUSTED, NOT_RESTRICTED, NOT_VPN\. Never VALIDATED\.\n#   // Default capabilities are TRUSTED, NOT_RESTRICTED, NOT_VPN. VALIDATED: the host has a default route and an address (local-53).\n   invoke(caps,"addCapability",new Class<?>[]{int.class},NetworkCapabilities.NET_CAPABILITY_VALIDATED);\n#;
+ s/\|\|m\.getNetworkCapabilities\(n\)\.hasCapability\(NetworkCapabilities\.NET_CAPABILITY_VALIDATED\)\)/||!m.getNetworkCapabilities(n).hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))/;
+ s/BOTH_CALLBACKS_OK netid=100 validated=false/BOTH_CALLBACKS_OK netid=100 validated=true/;
+ s/validation=unknown mutations=unsupported/validation=host-route mutations=unsupported broadcast=connectivity/;
+ s/Snapshot s=read\(\);synchronized\(registrations\)\{for\(Registration r:registrations\.values\(\)\)deliver\(r,s\);\}/Snapshot s=read();synchronized(registrations){for(Registration r:registrations.values())deliver(r,s);}changed(context,s);/;
+ s/(\n public static void install\(final Context context\))/\n private static int lastConnected=-1;\n private static boolean broadcastFailed;\n private static void changed(Context context,Snapshot s){\n  int now=s==null?0:1;if(now==lastConnected)return;boolean first=lastConnected<0;lastConnected=now;\n  System.out.println("HOST_NETWORK_STATE connected="+now+(first?" initial":""));\n  try{\n   Intent i=new Intent(ConnectivityManager.CONNECTIVITY_ACTION);i.addFlags(Intent.FLAG_RECEIVER_REPLACE_PENDING);\n   NetworkInfo info=s!=null?s.info:NetworkInfo.class.getConstructor(int.class,int.class,String.class,String.class).newInstance(ConnectivityManager.TYPE_WIFI,0,"WIFI","");\n   if(s==null)invoke(info,"setDetailedState",new Class<?>[]{NetworkInfo.DetailedState.class,String.class,String.class},NetworkInfo.DetailedState.DISCONNECTED,null,null);\n   i.putExtra(ConnectivityManager.EXTRA_NETWORK_INFO,info);i.putExtra(ConnectivityManager.EXTRA_NETWORK_TYPE,ConnectivityManager.TYPE_WIFI);\n   if(s==null)i.putExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY,true);\n   context.sendStickyBroadcastAsUser(i,(UserHandle)UserHandle.class.getField("ALL").get(null));\n   System.out.println("HOST_NETWORK_BROADCAST connected="+now);\n  }catch(Throwable e){if(!broadcastFailed)System.out.println("HOST_NETWORK_BROADCAST_FAILED "+e.getClass().getSimpleName()+" "+e.getMessage());broadcastFailed=true;}\n }$1/;
+' "$t/fw/source/HostDefaultConnectivityService.java"
+[ "$(grep -c -F -e "NET_CAPABILITY_VALIDATED)" -e "changed(context,s)" -e HOST_NETWORK_BROADCAST_FAILED -e "import android.content.Intent" "$t/fw/source/HostDefaultConnectivityService.java")" = 5 ]
 "$jdk/bin/javac" -nowarn -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar" -d "$t/fw/classes" "$t/fw/source/FrameworkProbe.java" "$o/libra2-prototype/Libra2RuntimeCheck.java" "$f/SurfaceProbe.java" "$o/window-prototype/WindowClient.java" "$f/ActivityLauncher.java" "$f/OfflineSyncAdapterQueries.java" "$f/OfflineConnectivityService.java" "$t/fw/source/HostDefaultConnectivityService.java" "$f/HostWifiQueries.java" "$f/NoOutputAudioQueries.java" "$f/WebViewBootstrap.java" "$f/InstallProbe.java" "$f/ApkIdentityCache.java" "$here/framework/LiveFocusService.java" "$f/AccessibilityBootstrap.java" "$f/StartupServiceGrace.java" "$f/StartupServiceGracePolicy.java" "$f/PackageProcessRegistry.java" 2>"$t/fw.log"
 "$jdk/bin/java" -cp "$d8" com.android.tools.r8.D8 --min-api 24 --lib "$jar" --output "$t/fw/dex" "$t/fw/classes/"*.class
 cp "$t/fw/dex/classes.dex" "$out/install-framework-probe-resident.dex"
