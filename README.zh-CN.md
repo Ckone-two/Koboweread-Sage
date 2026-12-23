@@ -102,6 +102,7 @@ KOBO_PROFILE=sage sh src/package/build-package.sh 1.9.7  # Kobo Sage
 
 - [scokyfei/Koboweread](https://github.com/scokyfei/Koboweread)：Libra 2 版本的原项目，这一切的基础；
 - [lyoe/Koboweread-Colour](https://github.com/lyoe/Koboweread-Colour)：Libra Colour 分支，本 Sage 分支在它的基础上开发；
+- 这两个仓库在 2026 年 12 月已经不在 GitHub 上了。本仓库的第一个提交就是 Colour 版的最后一个提交（作者和内容都没改），之后的提交都是 Sage 移植；
 - [KOReader](https://github.com/koreader/koreader)、[FBInk](https://github.com/NiLuJe/FBInk)、[NickelMenu](https://github.com/pgaskin/NickelMenu)；
 - 乐天 Kobo 公开的 [Libra Colour 内核源码](https://github.com/kobolabs/Kobo-Reader/tree/master/hw/mt8113-libraC_vision7)、[Sage 内核源码](https://github.com/kobolabs/b300-sage)。
 

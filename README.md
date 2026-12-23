@@ -102,6 +102,7 @@ KOBO_PROFILE=sage sh src/package/build-package.sh 1.9.7  # Kobo Sage
 
 - [scokyfei/Koboweread](https://github.com/scokyfei/Koboweread): the original Libra 2 project and the foundation of all of this
 - [lyoe/Koboweread-Colour](https://github.com/lyoe/Koboweread-Colour): the Libra Colour fork this Sage fork builds on
+- Both repositories were no longer on GitHub in December 2026. This repository keeps the Colour fork's last commit (by its author, unchanged) as its first commit; everything after it is the Sage port.
 - [KOReader](https://github.com/koreader/koreader), [FBInk](https://github.com/NiLuJe/FBInk), [NickelMenu](https://github.com/pgaskin/NickelMenu)
 - Rakuten Kobo's published [Libra Colour kernel source](https://github.com/kobolabs/Kobo-Reader/tree/master/hw/mt8113-libraC_vision7) and [Sage kernel source](https://github.com/kobolabs/b300-sage)
 
