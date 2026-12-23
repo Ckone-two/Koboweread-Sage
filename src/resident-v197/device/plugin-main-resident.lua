@@ -191,6 +191,30 @@ function WeReadLab:askLowBattery(handoff, on_continue)
         end)
     end
 end
+-- Kobo Sage (2026-12-23): its gpio-keys driver reports a press from the
+-- wakeup interrupt while still suspended; a short press that ends during the
+-- resume raises it twice, so KOReader got two power releases: resume, then
+-- suspend at once. With Android about to come back this looked like a hang
+-- (00:34, 00:54). Within 1.5 s of a resume that brings Android back, a power
+-- release that would suspend again is dropped.
+if not PluginShare.kobo_resident_v197_power_wrapped and UIManager.event_handlers
+    and UIManager.event_handlers.PowerRelease then
+    PluginShare.kobo_resident_v197_power_wrapped = true
+    local original_release = UIManager.event_handlers.PowerRelease
+    UIManager.event_handlers.PowerRelease = function(...)
+        local resumed = PluginShare.kobo_resident_v197_resumed_at
+        if resumed and not Device.screen_saver_mode then
+            local time = require("ui/time")
+            if time.since(resumed) < time.s(1.5) then
+                PluginShare.kobo_resident_v197_resumed_at = nil
+                UIManager:unschedule(UIManager.poweroff_action)
+                logger.info("WeReadLab197 power release right after resume ignored")
+                return
+            end
+        end
+        return original_release(...)
+    end
+end
 if not PluginShare.kobo_resident_v197_quit_wrapped then
     PluginShare.kobo_resident_v197_quit_wrapped = true
     local original_quit = UIManager.quit
@@ -670,8 +694,18 @@ function WeReadLab:onResume()
     local session = self.idle_suspend_session
     self.idle_suspend_session = nil
     if not session then return end
+    PluginShare.kobo_resident_v197_resumed_at = require("ui/time").now()
     -- Let KOReader restore its screen and finish handling the wake event.
     UIManager:scheduleIn(1, function()
+        -- Asleep again in that second (2026-12-23, 00:34 and 00:54: a second
+        -- power release right after the wake): bringing Android to the front
+        -- then left WeRead under KOReader's screensaver with the frontlight
+        -- off, which looked like a hang. Keep the session for the next resume.
+        if Device.screen_saver_mode then
+            self.idle_suspend_session = session
+            logger.info("WeReadLab197 asleep again after resume, foreground deferred")
+            return
+        end
         if read(base .. "resident-v197-state") ~= session or not controllerAlive()
             or residentState() ~= "background" then return end
         writeSleepCover()
