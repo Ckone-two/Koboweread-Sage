@@ -16,6 +16,7 @@ jobs:
         run: |
           KOBO_BUILD_OUT=$PWD/build/r197 sh src/resident-v197/build.sh
           KOBO_BUILD_OUT=$PWD/build/r188 sh src/resident-v188/build.sh
+          KOBO_PROFILE=sage KOBO_BUILD_OUT=$PWD/build/r197-sage sh src/resident-v197/build.sh
       - name: Display and system libraries, host tools, shims
         run: |
           KOBO_SKIP_KMOD=1 sh src/BUILD.sh $PWD/build/fast

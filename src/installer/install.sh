@@ -122,10 +122,12 @@ if [ -e "$base" ];then
  # Update package-owned files only. Preserve flags, settings and data.
  find . -type f | sed 's@^./@@' | while IFS= read -r f;do
   case "$f" in
-   device-profile|display-cadence|display-profile|resident-*/io-tune|fast-*/lcd-density|fast-*/*-disabled|fast-*/*-enabled)
+   device-profile|display-cadence|display-profile|resident-*/io-tune|fast-*/lcd-density|fast-*/*-disabled|fast-*/*-enabled|\
+   fast-*/idle-suspend-seconds|fast-*/standby-seconds|fast-*/wifi-auto-off|fast-*/zram-builtin-mb|fast-*/eco-cpus|\
+   fast-*/wifi-by-screen|resident-*/standby-reopen-disabled)
     [ ! -e "$base/$f" ] || continue
     # A missing switch can be an explicit user choice.
-    case "$f" in fast-*/*-disabled|fast-*/*-enabled) continue;;esac;;
+    case "$f" in fast-*/*-disabled|fast-*/*-enabled|fast-*/wifi-by-screen|resident-*/standby-reopen-disabled) continue;;esac;;
   esac
   printf '%s\n' "$f"
  done > "$upgrade/files"

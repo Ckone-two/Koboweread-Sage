@@ -134,6 +134,14 @@ if [ "${KOBO_PROFILE:-libra2}" = sage ];then
  # Default density on the Sage: 224 (514x685 dp; WeRead size 18 reads like a Kindle Oasis 3,
  # user's choice 2026-12-05). Delete fast-v197/lcd-density for the image's fixed 320.
  echo 224 > "$F/lcd-density"
+ # Sage defaults: the set used daily on a Sage (December 2026). Native 1440x1920 with
+ # 128 MB zram, eco mode keeping all four cores online, 3 minutes idle before sleep,
+ # standby between page turns once 6 s quiet, the Wi-Fi off after 60 s without traffic
+ # on a reading page and back on elsewhere, no display reopen after standby. Upgrades
+ # keep what is installed (src/installer/install.sh).
+ : > "$F/sage-native-enabled";echo 128 > "$F/zram-builtin-mb";: > "$F/eco-enabled";echo 4 > "$F/eco-cpus"
+ echo 180 > "$F/idle-suspend-seconds";echo 6 > "$F/standby-seconds";echo 60 > "$F/wifi-auto-off";: > "$F/wifi-by-screen"
+ : > "$R/standby-reopen-disabled"
  # M5 3: the native 1440x1920 set (fast-v197/sage-native, used when fast-v197/sage-native-enabled
  # exists; density = lcd-density x 2). Same sources and flags as src/BUILD.sh,
  # src/resident-v197/build.sh and libra2-prototype/build-native.sh, plus -DKOBO_SAGE_NATIVE.
