@@ -92,7 +92,6 @@ The result is `releases/wereadkobo-1.9.7-DATE-local.zip`. Installation is as on 
 - The store's Top200 page sometimes crashes (when memory runs short).
 - The first pages after opening a book are sometimes slow, 0.4–5 s.
 - The first connectivity broadcast after boot fails (the system has not finished booting); every Wi-Fi change after that is announced.
-- Waking by opening the cover after an idle sleep (cover closed while already asleep) is not tested yet; closing the cover to sleep and opening it to wake works.
 - Battery use is much higher than Kobo's own reader (see above).
 
 ## Test tools
